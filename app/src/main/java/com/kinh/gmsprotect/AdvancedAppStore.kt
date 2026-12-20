@@ -29,10 +29,10 @@ object AdvancedAppStore {
     }
 
     fun valid(c: Context, pkg: String?): Boolean {
-        return !TextUtils.isEmpty(pkg) && pkg!!.length <= 255 && PACKAGE.matcher(pkg).matches()
-                && pkg != c.packageName
-                && pkg != MilletNoRestrict.GMS_PACKAGE
-                && pkg != MilletNoRestrict.PLAY_STORE_PACKAGE
+        return !TextUtils.isEmpty(pkg) && pkg!!.length <= 255 && PACKAGE.matcher(pkg).matches() &&
+            pkg != c.packageName &&
+            pkg != MilletNoRestrict.GMS_PACKAGE &&
+            pkg != MilletNoRestrict.PLAY_STORE_PACKAGE
     }
 
     @Synchronized
@@ -131,11 +131,11 @@ object AdvancedAppStore {
     }
 
     internal fun noteMiPush(c: Context, pkg: String, sent: Boolean, error: String?) {
-        val edit = prefs(c).edit()
-        edit.putLong("mipush_attempt:$pkg", System.currentTimeMillis())
-        edit.putBoolean("mipush_sent:$pkg", sent)
-        edit.putString("mipush_error:$pkg", error ?: "")
-        edit.apply()
+        prefs(c).edit()
+            .putLong("mipush_attempt:$pkg", System.currentTimeMillis())
+            .putBoolean("mipush_sent:$pkg", sent)
+            .putString("mipush_error:$pkg", error ?: "")
+            .apply()
     }
 
     fun lastMiPushAttempt(c: Context, pkg: String): Long {
@@ -144,5 +144,9 @@ object AdvancedAppStore {
 
     fun lastMiPushSent(c: Context, pkg: String): Boolean {
         return prefs(c).getBoolean("mipush_sent:$pkg", false)
+    }
+
+    fun lastMiPushError(c: Context, pkg: String): String {
+        return prefs(c).getString("mipush_error:$pkg", "") ?: ""
     }
 }
