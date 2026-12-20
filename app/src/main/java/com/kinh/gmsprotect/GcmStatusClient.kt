@@ -19,7 +19,7 @@ class GcmStatusClient(context: Context) {
     }
 
     companion object {
-        private const val GMS = "com.google.android.gms"
+        private const val GMS = GmsProtector.GMS_PACKAGE
         private const val ACTION_SEND = "com.google.android.gcm.intent.SEND"
         private const val GTALK_PERMISSION = "com.google.android.gtalkservice.permission.GTALK_SERVICE"
         private const val LOCAL_STATUS = "https://gcm.googleapis.com/local/status"
@@ -47,6 +47,7 @@ class GcmStatusClient(context: Context) {
         )
     }
 
+    @Synchronized
     fun request(cb: Callback) {
         if (callback != null) {
             cb.onResult(null, "BUSY")
@@ -55,10 +56,11 @@ class GcmStatusClient(context: Context) {
 
         callback = cb
         finished = false
-        messageId = "gmsprotect-status-" +
+        val id = "gmsprotect-status-" +
                 SEQ.getAndIncrement() +
                 "-" +
                 SystemClock.elapsedRealtime()
+        messageId = id
 
         val replyHandler = Handler(Looper.getMainLooper(), ::handleReply)
         val replyMessenger = Messenger(replyHandler)
@@ -66,7 +68,7 @@ class GcmStatusClient(context: Context) {
         val intent = Intent(ACTION_SEND).setPackage(GMS).apply {
             putExtra("app", appIdentity)
             putExtra("google.to", LOCAL_STATUS)
-            putExtra("google.message_id", messageId)
+            putExtra("google.message_id", id)
             putExtra("google.ttl", "0")
             putExtra("google.messenger", replyMessenger)
         }
@@ -85,16 +87,21 @@ class GcmStatusClient(context: Context) {
                 null,
                 null
             )
-            main.postDelayed({ finish(null, "NO_RESPONSE") }, TIMEOUT_MS)
+            val posted = main.postDelayed({ finish(null, "NO_RESPONSE") }, TIMEOUT_MS)
+            if (!posted) {
+                finish(null, "HANDLER_POST_FAILED")
+            }
         } catch (t: Throwable) {
-            finish(null, t.javaClass.simpleName)
+            val err = t.javaClass.simpleName.ifEmpty { "ERROR" }
+            finish(null, err)
         }
     }
 
     private fun handleReply(msg: Message): Boolean {
         val response = msg.obj as? Intent ?: return true
+        val expectedId = synchronized(this) { messageId }
         val replyTo = response.getStringExtra("In-Reply-To")
-        if (replyTo != null && messageId != null && messageId != replyTo) {
+        if (replyTo != null && expectedId != null && expectedId != replyTo) {
             return true
         }
 
@@ -103,12 +110,18 @@ class GcmStatusClient(context: Context) {
     }
 
     private fun finish(status: String?, error: String?) {
-        if (finished) return
-        finished = true
-        main.removeCallbacksAndMessages(null)
-
-        val cb = callback
-        callback = null
-        cb?.onResult(status, error)
+        val cb: Callback?
+        synchronized(this) {
+            if (finished) return
+            finished = true
+            main.removeCallbacksAndMessages(null)
+            cb = callback
+            callback = null
+            messageId = null
+        }
+        try {
+            cb?.onResult(status, error)
+        } catch (_: Throwable) {
+        }
     }
 }
