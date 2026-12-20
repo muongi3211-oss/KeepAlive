@@ -7,13 +7,12 @@ import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.ImageView
 import android.widget.Toast
-import android.widget.FrameLayout
-
 import java.text.DateFormat
 import java.util.Date
 
@@ -32,26 +31,21 @@ class CompatibilityActivity : Activity() {
         window.navigationBarColor = UiKit.SURFACE
         var flags = 0
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            @Suppress("DEPRECATION")
             flags = flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            @Suppress("DEPRECATION")
             flags = flags or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         }
+        @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = flags
         render()
     }
 
     override fun onResume() {
         super.onResume()
-        GameWatchEvidence.noteUi(this, true)
-        if (window.decorView != null) {
-            render()
-        }
-    }
-
-    override fun onPause() {
-        GameWatchEvidence.noteUi(this, false)
-        super.onPause()
+        render()
     }
 
     private fun render() {
@@ -120,8 +114,11 @@ class CompatibilityActivity : Activity() {
             textSize = 18f
             setTypeface(null, Typeface.BOLD)
             setTextColor(
-                if (overallState == RowState.OK) UiKit.SUCCESS
-                else if (overallState == RowState.ERROR) UiKit.ERROR else UiKit.TEXT
+                when (overallState) {
+                    RowState.OK -> UiKit.SUCCESS
+                    RowState.ERROR -> UiKit.ERROR
+                    else -> UiKit.TEXT
+                }
             )
         }
         val overviewLine = LinearLayout(this).apply {
@@ -131,14 +128,14 @@ class CompatibilityActivity : Activity() {
         overviewLine.addView(makeStatusIcon(overallState), statusIconParams(12))
         overviewLine.addView(headline, LinearLayout.LayoutParams(0, -2, 1f))
         summary.addView(overviewLine, bottom(dp(7)))
-        
+
         val device = UiKit.muted(
             this,
             Build.MANUFACTURER + " " + Build.MODEL + " • Android " + Build.VERSION.RELEASE,
             13f
         )
         summary.addView(device, bottom(dp(9)))
-        
+
         val explanation = UiKit.muted(this, getString(R.string.compat_summary_desc), 13f).apply {
             setLineSpacing(dp(2).toFloat(), 1.03f)
         }
@@ -216,87 +213,6 @@ class CompatibilityActivity : Activity() {
         addTextRow(recovery, getString(R.string.compat_last_verified), lastText)
         page.addView(recovery, full())
 
-        page.addView(SettingsListUi.heading(this, getString(R.string.compat_game_section)), full())
-        val game = SettingsListUi.group(this)
-        val gwEnabled = GameWatchCore.isEnabled(this)
-        val gwPlatform = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
-        val gwWrite = GameWatchCore.canWrite(this)
-        var gwBoth = false
-        var gwReadOk = false
-        try {
-            val current = GameWatchCore.raw(this)
-            gwReadOk = true
-            gwBoth = GameWatchCore.contains(current, GameWatchCore.GMS)
-                    && GameWatchCore.contains(current, packageName)
-        } catch (ignored: Throwable) {
-        }
-        val gwPending = gwEnabled && GameWatchScheduler.isPending(this)
-        addRow(
-            game, R.string.compat_game_enabled,
-            if (gwEnabled) R.string.compat_game_enabled_yes else R.string.compat_game_enabled_no,
-            if (gwEnabled) RowState.OK else RowState.ERROR
-        )
-        addRow(
-            game, R.string.compat_game_platform,
-            if (gwPlatform) R.string.compat_verified else R.string.compat_not_supported,
-            if (gwPlatform) RowState.OK else RowState.ERROR
-        )
-        addRow(
-            game, R.string.compat_game_settings,
-            if (gwWrite) R.string.compat_verified else R.string.compat_permission_needed,
-            if (gwWrite) RowState.OK else RowState.ERROR
-        )
-        addRow(
-            game, R.string.compat_game_targets,
-            if (!gwReadOk) R.string.compat_not_verified_yet
-            else if (gwBoth) R.string.compat_verified else R.string.compat_not_applied,
-            if (!gwReadOk) RowState.PENDING else if (gwBoth) RowState.OK else RowState.ERROR
-        )
-        addRow(
-            game, R.string.compat_game_job,
-            if (gwPending) R.string.compat_registered else R.string.compat_not_registered,
-            if (gwPending) RowState.OK else RowState.ERROR
-        )
-        addSubheading(game, getString(R.string.compat_game_passive_title))
-        addRow(
-            game, R.string.compat_game_real_uri,
-            if (GameWatchEvidence.uriVerified(this)) R.string.compat_verified
-            else R.string.compat_not_verified_yet,
-            if (GameWatchEvidence.uriVerified(this)) RowState.OK else RowState.PENDING
-        )
-        addRow(
-            game, R.string.compat_game_background,
-            if (GameWatchEvidence.backgroundVerified(this)) R.string.compat_verified
-            else R.string.compat_not_verified_yet,
-            if (GameWatchEvidence.backgroundVerified(this)) RowState.OK else RowState.PENDING
-        )
-        addRow(
-            game, R.string.compat_game_process,
-            if (GameWatchEvidence.newPidVerified(this)) R.string.compat_verified
-            else R.string.compat_not_verified_yet,
-            if (GameWatchEvidence.newPidVerified(this)) RowState.OK else RowState.PENDING
-        )
-        addRow(
-            game, R.string.compat_game_repair,
-            if (GameWatchEvidence.repairVerified(this)) R.string.compat_verified
-            else R.string.compat_not_verified_yet,
-            if (GameWatchEvidence.repairVerified(this)) RowState.OK else RowState.PENDING
-        )
-        addRow(
-            game, R.string.compat_game_boot,
-            if (GameWatchEvidence.bootVerified(this)) R.string.compat_verified
-            else R.string.compat_not_verified_yet,
-            if (GameWatchEvidence.bootVerified(this)) RowState.OK else RowState.PENDING
-        )
-        val whenText = if (GameWatchEvidence.lastUri(this) == 0L)
-            getString(R.string.compat_never)
-        else
-            DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
-                .format(Date(GameWatchEvidence.lastUri(this)))
-        addTextRow(game, getString(R.string.compat_game_last_uri), whenText)
-        page.addView(game, full())
-        addNote(page, R.string.compat_game_note)
-
         page.addView(SettingsListUi.heading(this, getString(R.string.compat_actions_section)), full())
         val actions = SettingsListUi.group(this)
         SettingsListUi.row(
@@ -318,12 +234,11 @@ class CompatibilityActivity : Activity() {
         val protection = GmsProtector.sendHyperOsProtectionRequest(this)
         MilletWatchScheduler.schedule(this)
 
-        val message = if (protection == GmsProtector.HyperOsProtectionResult.SENT)
-            R.string.compat_check_done
-        else if (protection == GmsProtector.HyperOsProtectionResult.GMS_MISSING)
-            R.string.compat_check_gms_missing
-        else
-            R.string.compat_check_hyperos_failed
+        val message = when (protection) {
+            GmsProtector.HyperOsProtectionResult.SENT -> R.string.compat_check_done
+            GmsProtector.HyperOsProtectionResult.GMS_MISSING -> R.string.compat_check_gms_missing
+            else -> R.string.compat_check_hyperos_failed
+        }
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         render()
     }
@@ -331,9 +246,12 @@ class CompatibilityActivity : Activity() {
     private fun addRow(group: LinearLayout, titleRes: Int, statusRes: Int, state: RowState) {
         val title = getString(titleRes)
         val result = getString(statusRes)
-        val kind = if (state == RowState.OK) SettingsListUi.GOOD
-        else if (state == RowState.ERROR) SettingsListUi.BAD
-        else if (state == RowState.INFO) SettingsListUi.INFO else SettingsListUi.NEUTRAL
+        val kind = when (state) {
+            RowState.OK -> SettingsListUi.GOOD
+            RowState.ERROR -> SettingsListUi.BAD
+            RowState.INFO -> SettingsListUi.INFO
+            RowState.PENDING -> SettingsListUi.NEUTRAL
+        }
         val row = SettingsListUi.row(this, group, title, null, result, kind, null)
         insertStatusIcon(row, state)
         row.contentDescription = "$title. $result"
@@ -363,31 +281,23 @@ class CompatibilityActivity : Activity() {
     private fun makeStatusIcon(state: RowState): ImageView {
         val icon = ImageView(this).apply {
             setImageResource(
-                if (state == RowState.OK) R.drawable.sg_ic_verified_check
-                else if (state == RowState.ERROR) R.drawable.sg_ic_status_error
-                else if (state == RowState.INFO) R.drawable.sg_ic_status_info
-                else R.drawable.sg_ic_status_pending
+                when (state) {
+                    RowState.OK -> R.drawable.sg_ic_verified_check
+                    RowState.ERROR -> R.drawable.sg_ic_status_error
+                    RowState.INFO -> R.drawable.sg_ic_status_info
+                    RowState.PENDING -> R.drawable.sg_ic_status_pending
+                }
             )
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
-        val label = if (state == RowState.OK) R.string.settings16_status_ok
-        else if (state == RowState.ERROR) R.string.settings16_status_error
-        else if (state == RowState.INFO) R.string.settings16_status_info
-        else R.string.settings16_status_pending
+        val label = when (state) {
+            RowState.OK -> R.string.settings16_status_ok
+            RowState.ERROR -> R.string.settings16_status_error
+            RowState.INFO -> R.string.settings16_status_info
+            RowState.PENDING -> R.string.settings16_status_pending
+        }
         icon.contentDescription = getString(label)
         return icon
-    }
-
-    private fun addSubheading(group: LinearLayout, text: String) {
-        SettingsListUi.divider(this, group)
-        val label = TextView(this).apply {
-            this.text = text
-            textSize = 13f
-            setTextColor(UiKit.MUTED)
-            setTypeface(null, Typeface.BOLD)
-            setPadding(dp(16), dp(15), dp(16), dp(3))
-        }
-        group.addView(label, full())
     }
 
     private fun addNote(page: LinearLayout, textRes: Int) {
@@ -400,11 +310,16 @@ class CompatibilityActivity : Activity() {
 
     private fun packageExists(pkg: String): Boolean {
         return try {
-            packageManager.getApplicationInfo(pkg, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getApplicationInfo(pkg, 0)
+            }
             true
-        } catch (e: PackageManager.NameNotFoundException) {
+        } catch (_: PackageManager.NameNotFoundException) {
             false
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             false
         }
     }
