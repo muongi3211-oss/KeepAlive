@@ -4,15 +4,19 @@ import android.app.Activity
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.view.animation.DecelerateInterpolator
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** Pure Android 5.1+ UI transitions, never a background timer or service. */
 object SettingsMotion {
@@ -21,7 +25,8 @@ object SettingsMotion {
     fun ripple(c: Context): RippleDrawable {
         return RippleDrawable(
             ColorStateList.valueOf(0x1B666577.toInt()),
-            ColorDrawable(Color.TRANSPARENT), null
+            ColorDrawable(Color.TRANSPARENT),
+            null
         )
     }
 
@@ -30,7 +35,7 @@ object SettingsMotion {
             text = title
             setTextColor(UiKit.TEXT)
             textSize = 30f
-            setTypeface(null, android.graphics.Typeface.NORMAL)
+            setTypeface(null, Typeface.NORMAL)
             gravity = Gravity.BOTTOM or Gravity.START
             setPadding(dp(c, 20), dp(c, 103), dp(c, 20), dp(c, 22))
         }
@@ -66,8 +71,9 @@ object SettingsMotion {
                 title.alpha = 1f
                 return
             }
-            val fraction = Math.max(
-                0f, Math.min(
+            val fraction = max(
+                0f,
+                min(
                     1f,
                     (scroll.scrollY - dp(context, 65)) / dp(context, 58).toFloat()
                 )
@@ -78,8 +84,10 @@ object SettingsMotion {
                 title.alpha = fraction
                 bar.setBackgroundColor(
                     Color.argb(
-                        Math.round(255 * fraction),
-                        Color.red(UiKit.BG), Color.green(UiKit.BG), Color.blue(UiKit.BG)
+                        (255f * fraction).roundToInt(),
+                        Color.red(UiKit.BG),
+                        Color.green(UiKit.BG),
+                        Color.blue(UiKit.BG)
                     )
                 )
             } else {
@@ -91,8 +99,11 @@ object SettingsMotion {
 
     /** Floating small title fades in as the large title scrolls away. The status bar remains system-owned. */
     fun collapsingBar(
-        activity: Activity, frame: FrameLayout, scroll: ScrollView,
-        title: String, back: View.OnClickListener?
+        activity: Activity,
+        frame: FrameLayout,
+        scroll: ScrollView,
+        title: String,
+        back: View.OnClickListener?
     ): CollapsingHeader {
         val bar = LinearLayout(activity).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -133,8 +144,11 @@ object SettingsMotion {
         if (target == null || !target.isAttachedToWindow) return
         target.alpha = 0.75f
         target.translationY = dp(target.context, 8).toFloat()
-        target.animate().alpha(1f).translationY(0f).duration = 180
-        target.animate().interpolator = DecelerateInterpolator()
-        target.animate().start()
+        target.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(180L)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
     }
 }
