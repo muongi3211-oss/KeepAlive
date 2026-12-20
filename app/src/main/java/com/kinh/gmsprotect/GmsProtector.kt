@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 
 object GmsProtector {
@@ -25,12 +26,13 @@ object GmsProtector {
 
         // 1. Kiểm tra GMS có tồn tại không
         try {
-            val info: ApplicationInfo = if (android.os.Build.VERSION.SDK_INT >= 33) {
+            val info: ApplicationInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 app.packageManager.getApplicationInfo(
                     GMS_PACKAGE,
                     PackageManager.ApplicationInfoFlags.of(0L)
                 )
             } else {
+                @Suppress("DEPRECATION")
                 app.packageManager.getApplicationInfo(GMS_PACKAGE, 0)
             }
             if (info.uid <= 0) {
@@ -38,43 +40,34 @@ object GmsProtector {
                 runCompletion(recoveryFinished)
                 return Result.GMS_MISSING
             }
-        } catch (e: PackageManager.NameNotFoundException) {
+        } catch (_: PackageManager.NameNotFoundException) {
             Log.w(TAG, "protect STOP GMS_MISSING")
             runCompletion(recoveryFinished)
             return Result.GMS_MISSING
         } catch (t: Throwable) {
-            Log.w(TAG, "GMS package probe failed; continuing error="
-                    + t.javaClass.simpleName + ":" + t.message)
+            Log.w(
+                TAG,
+                "GMS package probe failed; continuing error=" +
+                    t.javaClass.simpleName + ":" + t.message
+            )
         }
 
         // 2. Kích hoạt Millet Whitelist
         val milletResult = MilletNoRestrict.ensureGms(app)
-        val milletOk = milletResult == MilletNoRestrict.Result.ADDED
-                || milletResult == MilletNoRestrict.Result.ALREADY_PRESENT
+        val milletOk = milletResult == MilletNoRestrict.Result.ADDED ||
+            milletResult == MilletNoRestrict.Result.ALREADY_PRESENT
 
-        Log.i(TAG, "MILLET result=" + milletResult
-                + " canWrite=" + MilletNoRestrict.canWrite(app)
-                + " containsGms=" + MilletNoRestrict.containsGms(app))
-        
-        if (milletResult == MilletNoRestrict.Result.ADDED) {
-            GameWatchJournal.event(app, "millet_repaired", "GmsProtector.protect: $milletResult")
-        } else if (!milletOk) {
-            GameWatchJournal.event(app, "millet_error", "GmsProtector.protect: $milletResult")
-        }
+        Log.i(
+            TAG,
+            "MILLET result=" + milletResult +
+                " canWrite=" + MilletNoRestrict.canWrite(app) +
+                " containsGms=" + MilletNoRestrict.containsGms(app)
+        )
 
         if (!milletOk) {
             Log.e(TAG, "protect FAILED because MILLET is not active result=$milletResult")
             runCompletion(recoveryFinished)
             return Result.FAILED
-        }
-
-        try {
-            if (GameWatchCore.isEnabled(app)) {
-                GameWatchCore.ensureTargets(app, "GMS_PROTECT")
-                GameWatchScheduler.ensure(app, "GMS_PROTECT")
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "Game Allowlist auto-maintenance unavailable", t)
         }
 
         // 3. Gửi MiPush Whitelist Broadcast và hoàn tất
@@ -90,8 +83,12 @@ object GmsProtector {
             Log.i(TAG, "protect DONE result=SENT")
             Result.SENT
         } catch (t: Throwable) {
-            Log.e(TAG, "protect FAILED after MILLET error="
-                    + t.javaClass.simpleName + ":" + t.message, t)
+            Log.e(
+                TAG,
+                "protect FAILED after MILLET error=" +
+                    t.javaClass.simpleName + ":" + t.message,
+                t
+            )
             runCompletion(recoveryFinished)
             Result.FAILED
         }
@@ -101,24 +98,28 @@ object GmsProtector {
         val app = context.applicationContext
 
         try {
-            val info: ApplicationInfo = if (android.os.Build.VERSION.SDK_INT >= 33) {
+            val info: ApplicationInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 app.packageManager.getApplicationInfo(
                     GMS_PACKAGE,
                     PackageManager.ApplicationInfoFlags.of(0L)
                 )
             } else {
+                @Suppress("DEPRECATION")
                 app.packageManager.getApplicationInfo(GMS_PACKAGE, 0)
             }
             if (info.uid <= 0) {
                 Log.w(TAG, "HyperOS protection request skipped: GMS missing uid=" + info.uid)
                 return HyperOsProtectionResult.GMS_MISSING
             }
-        } catch (e: PackageManager.NameNotFoundException) {
+        } catch (_: PackageManager.NameNotFoundException) {
             Log.w(TAG, "HyperOS protection request skipped: GMS missing")
             return HyperOsProtectionResult.GMS_MISSING
         } catch (t: Throwable) {
-            Log.w(TAG, "GMS package probe failed before HyperOS protection request; continuing error="
-                    + t.javaClass.simpleName + ":" + t.message)
+            Log.w(
+                TAG,
+                "GMS package probe failed before HyperOS protection request; continuing error=" +
+                    t.javaClass.simpleName + ":" + t.message
+            )
         }
 
         return try {
@@ -129,13 +130,14 @@ object GmsProtector {
             app.sendBroadcast(intent)
             CompatibilityVerification.markHyperOsProtectionRequestSent(app)
             Log.i(TAG, "MiPush protect broadcast SENT pkg=$GMS_PACKAGE")
-            GameWatchJournal.event(app, "mipush_requested", "Broadcast SENT pkg=$GMS_PACKAGE"
-                    + "; this does not confirm Xiaomi accepted the request")
             HyperOsProtectionResult.SENT
         } catch (t: Throwable) {
-            Log.e(TAG, "MiPush protect broadcast FAILED error="
-                    + t.javaClass.simpleName + ":" + t.message, t)
-            GameWatchJournal.event(app, "mipush_error", "Broadcast FAILED: $t")
+            Log.e(
+                TAG,
+                "MiPush protect broadcast FAILED error=" +
+                    t.javaClass.simpleName + ":" + t.message,
+                t
+            )
             HyperOsProtectionResult.FAILED
         }
     }
@@ -150,8 +152,11 @@ object GmsProtector {
         try {
             FcmReconnect.recoverIfDisconnected(app, recoveryFinished)
         } catch (t: Throwable) {
-            Log.w(TAG, "FCM recovery failed after MiPush send error="
-                    + t.javaClass.simpleName + ":" + t.message)
+            Log.w(
+                TAG,
+                "FCM recovery failed after MiPush send error=" +
+                    t.javaClass.simpleName + ":" + t.message
+            )
             runCompletion(recoveryFinished)
         }
         return true
@@ -161,6 +166,7 @@ object GmsProtector {
         if (completion == null) return
         try {
             completion.run()
-        } catch (_: Throwable) {}
+        } catch (_: Throwable) {
+        }
     }
 }
