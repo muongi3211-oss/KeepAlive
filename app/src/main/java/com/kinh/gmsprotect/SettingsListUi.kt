@@ -1,7 +1,6 @@
 package com.kinh.gmsprotect
 
 import android.content.Context
-import android.graphics.Typeface
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -136,9 +135,11 @@ object SettingsListUi {
         return row
     }
 
-    fun tint(kind: Int): Int {
-        return if (kind == GOOD) UiKit.SUCCESS else if (kind == BAD) UiKit.ERROR else
-            if (kind == INFO) UiKit.PRIMARY else UiKit.MUTED
+    fun tint(kind: Int): Int = when (kind) {
+        GOOD -> UiKit.SUCCESS
+        BAD -> UiKit.ERROR
+        INFO -> UiKit.PRIMARY
+        else -> UiKit.MUTED
     }
 
     fun separator(c: Context): View {
