@@ -2,7 +2,7 @@ package com.kinh.gmsprotect
 
 import android.app.AppOpsManager
 import android.content.Context
-import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
 
@@ -10,7 +10,7 @@ import android.os.PowerManager
  * Read-only, fail-closed indicators for the selected app list and detail page.
  * UNKNOWN must never be shown as permission granted, especially for Xiaomi OEM
  * battery mode and restricted MIUI AppOps reads. This class never changes settings,
- * grants permissions, or runs maintenance: the existing JobServices own that work.
+ * grants permissions, or runs maintenance.
  */
 object AdvancedAppStatusReader {
     const val UNKNOWN = 0
@@ -42,7 +42,7 @@ object AdvancedAppStatusReader {
         // unprivileged read API on the tested ROM. Never infer it from Android Doze.
         val battery = unknownBattery()
         val millet = if (installed) millet(entry.pkg, milletRaw, milletReadOk) else unknown()
-        val game = game(context, entry, installed, gameRaw, gameReadOk)
+        val game = game(entry, installed, gameRaw, gameReadOk)
         val mipush = mipush(context, entry, installed)
         return Snapshot(installed, autostart, doze, battery, millet, game, mipush)
     }
@@ -55,34 +55,43 @@ object AdvancedAppStatusReader {
     /** Xiaomi-private operation 10008; non-allow or blocked reads aren't assumed OK. */
     private fun autostart(c: Context, pkg: String): Status {
         try {
-            val info = c.packageManager.getApplicationInfo(pkg, 0)
-            val ops = c.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return unknown()
+            val app = c.applicationContext
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                app.packageManager.getApplicationInfo(
+                    pkg,
+                    PackageManager.ApplicationInfoFlags.of(0L)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                app.packageManager.getApplicationInfo(pkg, 0)
+            }
+            val ops = app.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return unknown()
             val method = AppOpsManager::class.java.getDeclaredMethod(
-                "checkOpNoThrow", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, String::class.java
+                "checkOpNoThrow",
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                String::class.java
             )
             method.isAccessible = true
             val result = method.invoke(ops, 10008, info.uid, pkg)
             if (result !is Int) return unknown()
-            val mode = result
-            if (mode == AppOpsManager.MODE_ALLOWED)
-                return Status(VERIFIED, R.string.adv_auto_allowed)
-            if (mode == AppOpsManager.MODE_IGNORED || mode == AppOpsManager.MODE_ERRORED)
-                return Status(ATTENTION, R.string.adv_denied)
-        } catch (unavailable: Throwable) {
+            return when (result) {
+                AppOpsManager.MODE_ALLOWED -> Status(VERIFIED, R.string.adv_auto_allowed)
+                AppOpsManager.MODE_IGNORED, AppOpsManager.MODE_ERRORED -> Status(ATTENTION, R.string.adv_denied)
+                else -> unknown()
+            }
+        } catch (_: Throwable) {
             // OEM reflection/access restriction is UNKNOWN, never a negative result.
+            return unknown()
         }
-        return unknown()
     }
 
     /**
      * MILLET_NO_RESTRICT_APP is Xiaomi's separate no-freeze list, not the
-     * SecurityCenter battery mode shown in PowerDetailActivity. A verified
-     * membership is green; it NEVER claims 'No restrictions' was selected.
-     * Settings read errors/unsupported keys stay UNKNOWN rather than red.
+     * SecurityCenter battery mode. Exact token matching only.
      */
     private fun millet(pkg: String, raw: String?, readable: Boolean): Status {
         if (!readable || raw == null) return Status(UNKNOWN, R.string.adv_millet_unknown)
-        // Exact token matching only: substring matching could mark wrong packages.
         for (token in raw.split("[,;\n\t]".toRegex()).dropLastWhile { it.isEmpty() }.toTypedArray()) {
             if (pkg == token.trim()) return Status(VERIFIED, R.string.adv_millet_present)
         }
@@ -91,47 +100,42 @@ object AdvancedAppStatusReader {
 
     /** Android's public Doze exemption, explicitly NOT Xiaomi battery mode. */
     private fun doze(c: Context, pkg: String): Status {
-        if (Build.VERSION.SDK_INT < 23) return unknown()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return unknown()
         return try {
-            val pm = c.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return unknown()
-            if (pm.isIgnoringBatteryOptimizations(pkg))
+            val pm = c.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                ?: return unknown()
+            if (pm.isIgnoringBatteryOptimizations(pkg)) {
                 Status(VERIFIED, R.string.adv_doze_exempt)
-            else
+            } else {
                 Status(ATTENTION, R.string.adv_not_exempt)
-        } catch (unavailable: Throwable) {
+            }
+        } catch (_: Throwable) {
             unknown()
         }
     }
 
     private fun game(
-        c: Context, entry: AdvancedAppStore.Entry, installed: Boolean,
-        raw: String?, readable: Boolean
+        entry: AdvancedAppStore.Entry,
+        installed: Boolean,
+        @Suppress("UNUSED_PARAMETER") raw: String?,
+        @Suppress("UNUSED_PARAMETER") readable: Boolean
     ): Status {
         if (!entry.enabled) return Status(OFF, R.string.adv_off)
         if (!installed) return Status(ATTENTION, R.string.adv_app_missing)
-        if (entry.pkg.indexOf('_') >= 0)
-            return Status(ATTENTION, R.string.adv_game_unsupported)
-        if (!readable) return unknown()
-        // Read state independently of WRITE_SETTINGS permission: existing entries
-        // may be verified even when permission to repair has been revoked.
-        if (GameWatchCore.contains(raw, entry.pkg))
-            return Status(VERIFIED, R.string.adv_game_present)
-        if (!GameWatchCore.canWrite(c))
-            return Status(ATTENTION, R.string.adv_game_permission)
-        return Status(ATTENTION, R.string.adv_game_absent)
+        if (entry.pkg.indexOf('_') >= 0) return Status(ATTENTION, R.string.adv_game_unsupported)
+        return Status(OFF, R.string.adv_off)
     }
 
     private fun mipush(c: Context, entry: AdvancedAppStore.Entry, installed: Boolean): Status {
         if (!entry.enabled) return Status(OFF, R.string.adv_off)
         if (!installed) return Status(ATTENTION, R.string.adv_app_missing)
-        if (AdvancedAppStore.lastMiPushAttempt(c, entry.pkg) == 0L)
+        if (AdvancedAppStore.lastMiPushAttempt(c, entry.pkg) == 0L) {
             return Status(UNKNOWN, R.string.adv_mipush_waiting)
-        // MiPush has no acknowledgement API here: sent != verified.
-        // Preserve distinct evidence: UI may count the *send step* as completed,
-        // but must not claim Xiaomi acknowledged or applied the request.
-        return if (AdvancedAppStore.lastMiPushSent(c, entry.pkg))
+        }
+        return if (AdvancedAppStore.lastMiPushSent(c, entry.pkg)) {
             Status(SENT_UNVERIFIED, R.string.adv_mipush_sent)
-        else
+        } else {
             Status(ATTENTION, R.string.adv_mipush_failed)
+        }
     }
 }
