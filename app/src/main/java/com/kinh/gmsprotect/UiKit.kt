@@ -8,6 +8,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.widget.Button
 import android.widget.TextView
+import kotlin.math.max
 
 object UiKit {
     const val PRIMARY = 0xFF50647F.toInt()
@@ -21,37 +22,52 @@ object UiKit {
     const val SUCCESS = 0xFF16875E.toInt()
     const val ERROR = 0xFFCA4A59.toInt()
 
+    private data class BasePadding(val left: Int, val top: Int, val right: Int, val bottom: Int)
+
     fun dp(context: Context, value: Int): Int {
         return (value * context.resources.displayMetrics.density + 0.5f).toInt()
     }
 
+    private fun basePaddingOf(view: View): BasePadding {
+        val existing = view.tag as? BasePadding
+        if (existing != null) return existing
+        val created = BasePadding(
+            view.paddingLeft,
+            view.paddingTop,
+            view.paddingRight,
+            view.paddingBottom
+        )
+        view.tag = created
+        return created
+    }
+
     fun applyTopSystemInset(view: View) {
-        val left = view.paddingLeft
-        val top = view.paddingTop
-        val right = view.paddingRight
-        val bottom = view.paddingBottom
+        val base = basePaddingOf(view)
         view.setOnApplyWindowInsetsListener { v, insets ->
-            val insetTop = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+            val insetTop = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 insets.getInsets(WindowInsets.Type.statusBars()).top
-            else
+            } else {
+                @Suppress("DEPRECATION")
                 insets.systemWindowInsetTop
-            v.setPadding(left, top + insetTop, right, bottom)
+            }
+            val current = basePaddingOf(v)
+            v.setPadding(current.left, base.top + insetTop, current.right, current.bottom)
             insets
         }
         view.requestApplyInsets()
     }
 
     fun applyBottomSystemInset(view: View) {
-        val left = view.paddingLeft
-        val top = view.paddingTop
-        val right = view.paddingRight
-        val bottom = view.paddingBottom
+        val base = basePaddingOf(view)
         view.setOnApplyWindowInsetsListener { v, insets ->
-            val insetBottom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+            val insetBottom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 insets.getInsets(WindowInsets.Type.navigationBars()).bottom
-            else
+            } else {
+                @Suppress("DEPRECATION")
                 insets.systemWindowInsetBottom
-            v.setPadding(left, top, right, bottom + insetBottom)
+            }
+            val current = basePaddingOf(v)
+            v.setPadding(current.left, current.top, current.right, base.bottom + insetBottom)
             insets
         }
         view.requestApplyInsets()
@@ -68,7 +84,7 @@ object UiKit {
         strokeColor: Int?,
         strokeDp: Int
     ): GradientDrawable {
-        val out = GradientDrawable().apply {
+        return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             setColor(color)
             cornerRadius = dp(context, radiusDp).toFloat()
@@ -76,13 +92,12 @@ object UiKit {
                 setStroke(dp(context, strokeDp), strokeColor)
             }
         }
-        return out
     }
 
     fun muted(context: Context, text: String, size: Float): TextView {
         return TextView(context).apply {
             setText(text)
-            textSize = Math.max(size, 12.5f)
+            textSize = max(size, 12.5f)
             setTextColor(MUTED)
         }
     }
