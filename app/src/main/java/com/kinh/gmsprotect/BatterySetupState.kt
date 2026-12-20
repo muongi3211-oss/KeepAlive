@@ -13,8 +13,9 @@ object BatterySetupState {
     fun isIgnoringBatteryOptimizations(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
         return try {
-            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-            pm != null && pm.isIgnoringBatteryOptimizations(context.packageName)
+            val app = context.applicationContext
+            val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm != null && pm.isIgnoringBatteryOptimizations(app.packageName)
         } catch (t: Throwable) {
             Log.w(TAG, "isIgnoringBatteryOptimizations unavailable", t)
             false
@@ -24,8 +25,10 @@ object BatterySetupState {
     fun isBackgroundRestricted(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
         return try {
-            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-            am != null && am.isBackgroundRestricted()
+            val app = context.applicationContext
+            val am = app.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            @Suppress("DEPRECATION")
+            am != null && am.isBackgroundRestricted
         } catch (t: Throwable) {
             Log.w(TAG, "isBackgroundRestricted unavailable", t)
             false
