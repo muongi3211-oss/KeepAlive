@@ -119,7 +119,7 @@ class AdvancedAppsActivity : Activity() {
         super.onResume()
         val writeAllowed = MilletNoRestrict.canWrite(this)
         if (writeAllowed && !lastWritePermission) {
-            AdvancedAppProtector.maintain(this, "WRITE_SETTINGS_GRANTED")
+            safeMaintain("WRITE_SETTINGS_GRANTED")
         }
         lastWritePermission = writeAllowed
         val continueAdd = pendingInstalledAppsSettings && canReadInstalledApps()
@@ -135,6 +135,14 @@ class AdvancedAppsActivity : Activity() {
                     }
                 }
             }
+        }
+    }
+
+    private fun safeMaintain(reason: String) {
+        try {
+            AdvancedAppProtector.maintain(this, reason)
+        } catch (t: Throwable) {
+            android.util.Log.w("AdvancedApps", "maintain($reason) failed", t)
         }
     }
 
@@ -365,11 +373,11 @@ class AdvancedAppsActivity : Activity() {
         try {
             getAppInfo(MilletNoRestrict.GMS_PACKAGE)
             if (milletSnapshotReadable) {
-                val milletOk = milletInSnapshot(MilletNoRestrict.GMS_PACKAGE)
-                        && milletInSnapshot(MilletNoRestrict.PLAY_STORE_PACKAGE)
-                        && milletInSnapshot(packageName)
-                val watcherOk = !MilletWatchScheduler.isSupported()
-                        || MilletWatchScheduler.isScheduled(this)
+                val milletOk = milletInSnapshot(MilletNoRestrict.GMS_PACKAGE) &&
+                    milletInSnapshot(MilletNoRestrict.PLAY_STORE_PACKAGE) &&
+                    milletInSnapshot(packageName)
+                val watcherOk = !MilletWatchScheduler.isSupported() ||
+                    MilletWatchScheduler.isScheduled(this)
                 status = if (milletOk && watcherOk) SettingsListUi.GOOD else SettingsListUi.BAD
                 statusRes = if (status == SettingsListUi.GOOD)
                     R.string.settings16_special_verified
@@ -393,9 +401,9 @@ class AdvancedAppsActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(78)
             setPadding(dp(16), dp(10), dp(16), dp(10))
-            contentDescription = (getString(R.string.settings_gms_service_title)
-                    + ". " + getString(R.string.settings16_special_locked)
-                    + ". " + verifiedStatus)
+            contentDescription = (getString(R.string.settings_gms_service_title) +
+                ". " + getString(R.string.settings16_special_locked) +
+                ". " + verifiedStatus)
         }
 
         val icon = appIcon(MilletNoRestrict.GMS_PACKAGE)
@@ -450,8 +458,8 @@ class AdvancedAppsActivity : Activity() {
         var attention = 0
         var unverified = 0
         for (kind in statuses) {
-            if (kind == AdvancedAppStatusReader.VERIFIED
-                || kind == AdvancedAppStatusReader.SENT_UNVERIFIED
+            if (kind == AdvancedAppStatusReader.VERIFIED ||
+                kind == AdvancedAppStatusReader.SENT_UNVERIFIED
             ) passed++
             else if (kind == AdvancedAppStatusReader.ATTENTION) attention++
             else unverified++
@@ -671,6 +679,14 @@ class AdvancedAppsActivity : Activity() {
         )
     }
 
+    private fun formatStatusMessage(raw: Any?): String {
+        return when (raw) {
+            is Int -> if (raw != 0) getString(raw) else ""
+            is CharSequence -> raw.toString()
+            else -> raw?.toString() ?: ""
+        }
+    }
+
     private fun addStatusRow(
         group: LinearLayout, title: String,
         status: AdvancedAppStatusReader.Status,
@@ -715,8 +731,9 @@ class AdvancedAppsActivity : Activity() {
             setTextColor(UiKit.TEXT)
         }
         textColumn.addView(label, full())
+        val messageText = formatStatusMessage(status.message)
         val value = TextView(this).apply {
-            setText(status.message)
+            text = messageText
             textSize = 13f
             setTextColor(tint)
             maxLines = 3
@@ -725,9 +742,11 @@ class AdvancedAppsActivity : Activity() {
         textColumn.addView(value, full())
         row.addView(textColumn, LinearLayout.LayoutParams(0, -2, 1f))
 
+        var actionText = ""
         if (click != null && actionLabel != 0) {
+            actionText = getString(actionLabel)
             val action = TextView(this).apply {
-                text = "${getString(actionLabel)}  ›"
+                text = "$actionText  ›"
                 setTextColor(UiKit.PRIMARY)
                 textSize = 13f
                 gravity = Gravity.CENTER_VERTICAL or Gravity.END
@@ -741,8 +760,11 @@ class AdvancedAppsActivity : Activity() {
             row.isClickable = true
             row.isFocusable = true
         }
-        row.contentDescription = title + ". " + getString(status.message) +
-                if (click != null && actionLabel != 0) ". " + getString(actionLabel) else ""
+        row.contentDescription = buildString {
+            append(title)
+            if (messageText.isNotEmpty()) append(". ").append(messageText)
+            if (actionText.isNotEmpty()) append(". ").append(actionText)
+        }
         group.addView(row, full())
     }
 
@@ -861,7 +883,7 @@ class AdvancedAppsActivity : Activity() {
     }
 
     private fun afterChange() {
-        AdvancedAppProtector.maintain(this, "USER_CHANGE")
+        safeMaintain("USER_CHANGE")
         val scrollY = mainScroll?.scrollY ?: 0
         render()
         mainScroll?.post { mainScroll?.scrollTo(0, scrollY) }
@@ -922,8 +944,8 @@ class AdvancedAppsActivity : Activity() {
             }
         }
 
-        if (maxOf(result.applicationsReturned, result.packagesReturned) <= 5
-            && !supportsInstalledAppsPermission()
+        if (maxOf(result.applicationsReturned, result.packagesReturned) <= 5 &&
+            !supportsInstalledAppsPermission()
         ) {
             try {
                 val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -1013,7 +1035,8 @@ class AdvancedAppsActivity : Activity() {
             override fun getView(position: Int, recycled: View?, parent: ViewGroup?): View {
                 val h: PickerHolder
                 val view: View
-                if (recycled == null) {
+                val existingHolder = recycled?.tag as? PickerHolder
+                if (recycled == null || existingHolder == null) {
                     val row = LinearLayout(this@AdvancedAppsActivity).apply {
                         orientation = LinearLayout.HORIZONTAL
                         gravity = Gravity.CENTER_VERTICAL
@@ -1044,7 +1067,7 @@ class AdvancedAppsActivity : Activity() {
                     row.tag = h
                     view = row
                 } else {
-                    h = recycled.tag as PickerHolder
+                    h = existingHolder
                     view = recycled
                 }
                 val item = filtered[position]
@@ -1084,8 +1107,8 @@ class AdvancedAppsActivity : Activity() {
                 val filter = s.toString().trim().lowercase(Locale.ROOT)
                 filtered.clear()
                 for (app in all) {
-                    if (app.label.lowercase(Locale.ROOT).contains(filter)
-                        || app.pkg.lowercase(Locale.ROOT).contains(filter)
+                    if (app.label.lowercase(Locale.ROOT).contains(filter) ||
+                        app.pkg.lowercase(Locale.ROOT).contains(filter)
                     ) {
                         filtered.add(app)
                     }
