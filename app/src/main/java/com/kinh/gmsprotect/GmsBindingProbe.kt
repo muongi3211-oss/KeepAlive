@@ -23,7 +23,7 @@ import android.util.Log
  */
 object GmsBindingProbe {
     private const val TAG = "GmsBindProbe"
-    private const val GMS = "com.google.android.gms"
+    private const val GMS = GmsProtector.GMS_PACKAGE
     private const val PERSISTENT_API_SERVICE =
         "com.google.android.gms.chimera.PersistentApiService"
     private const val CHIMERA_BIND_ACTION =
@@ -53,16 +53,23 @@ object GmsBindingProbe {
             appContext = app
             if (connected || bindRequested) {
                 Log.i(
-                    TAG, "ensureBound skip connected=$connected"
-                            + " requested=$bindRequested"
-                            + " candidate=" + candidateName(activeCandidate)
+                    TAG,
+                    "ensureBound skip connected=$connected" +
+                        " requested=$bindRequested" +
+                        " candidate=" + candidateName(activeCandidate)
                 )
                 return
             }
             bindRequested = true
         }
 
-        MAIN.post { tryCandidate(0) }
+        if (!MAIN.post { tryCandidate(0) }) {
+            synchronized(LOCK) {
+                bindRequested = false
+                activeCandidate = -1
+            }
+            Log.w(TAG, "ensureBound failed to post to main handler")
+        }
     }
 
     fun isConnected(): Boolean {
@@ -74,8 +81,8 @@ object GmsBindingProbe {
     fun state(): String {
         synchronized(LOCK) {
             return "connected=$connected" +
-                    " requested=$bindRequested" +
-                    " candidate=" + candidateName(activeCandidate)
+                " requested=$bindRequested" +
+                " candidate=" + candidateName(activeCandidate)
         }
     }
 
@@ -104,9 +111,10 @@ object GmsBindingProbe {
                     activeCandidate = index
                 }
                 Log.i(
-                    TAG, "CONNECTED candidate=$targetAction"
-                            + " component=$name"
-                            + " binder=" + (service != null)
+                    TAG,
+                    "CONNECTED candidate=$targetAction" +
+                        " component=$name" +
+                        " binder=" + (service != null)
                 )
             }
 
@@ -117,30 +125,37 @@ object GmsBindingProbe {
                     }
                 }
                 Log.w(
-                    TAG, "DISCONNECTED candidate=$targetAction"
-                            + " component=$name"
+                    TAG,
+                    "DISCONNECTED candidate=$targetAction" +
+                        " component=$name"
                 )
             }
 
             override fun onBindingDied(name: ComponentName) {
+                val retryApp: Context?
                 synchronized(LOCK) {
                     if (activeConnection == this) {
                         connected = false
                         activeConnection = null
                         bindRequested = false
                     }
+                    retryApp = appContext
                 }
                 Log.w(
-                    TAG, "BINDING_DIED candidate=$targetAction"
-                            + " component=$name"
+                    TAG,
+                    "BINDING_DIED candidate=$targetAction" +
+                        " component=$name"
                 )
-                MAIN.postDelayed({ ensureBound(app) }, 1500L)
+                if (retryApp != null) {
+                    MAIN.postDelayed({ ensureBound(retryApp) }, 1500L)
+                }
             }
 
             override fun onNullBinding(name: ComponentName) {
                 Log.w(
-                    TAG, "NULL_BINDING candidate=$targetAction"
-                            + " component=$name"
+                    TAG,
+                    "NULL_BINDING candidate=$targetAction" +
+                        " component=$name"
                 )
                 safeUnbind(app, this)
                 synchronized(LOCK) {
@@ -152,7 +167,7 @@ object GmsBindingProbe {
         }
 
         val intent = Intent(CHIMERA_BIND_ACTION).apply {
-            setComponent(ComponentName(GMS, PERSISTENT_API_SERVICE))
+            component = ComponentName(GMS, PERSISTENT_API_SERVICE)
             data = Uri.parse("chimera-action:$targetAction")
         }
 
@@ -160,14 +175,16 @@ object GmsBindingProbe {
         try {
             accepted = app.bindService(intent, connection, Context.BIND_AUTO_CREATE)
             Log.i(
-                TAG, "bindService candidate=$targetAction"
-                        + " accepted=$accepted"
+                TAG,
+                "bindService candidate=$targetAction" +
+                    " accepted=$accepted"
             )
         } catch (t: Throwable) {
             Log.w(
-                TAG, "bindService exception candidate=$targetAction"
-                        + " error=" + t.javaClass.simpleName
-                        + ":" + t.message
+                TAG,
+                "bindService exception candidate=$targetAction" +
+                    " error=" + t.javaClass.simpleName +
+                    ":" + t.message
             )
         }
 
@@ -180,7 +197,7 @@ object GmsBindingProbe {
             activeConnection = connection
         }
 
-        MAIN.postDelayed({
+        val postedTimeout = MAIN.postDelayed({
             val stillWaiting: Boolean
             synchronized(LOCK) {
                 stillWaiting = !connected && activeConnection == connection
@@ -194,12 +211,20 @@ object GmsBindingProbe {
             }
             tryCandidate(index + 1)
         }, 3000L)
+
+        if (!postedTimeout) {
+            safeUnbind(app, connection)
+            synchronized(LOCK) {
+                if (activeConnection == connection) activeConnection = null
+            }
+            tryCandidate(index + 1)
+        }
     }
 
     private fun safeUnbind(context: Context, connection: ServiceConnection) {
         try {
             context.unbindService(connection)
-        } catch (ignored: Throwable) {
+        } catch (_: Throwable) {
         }
     }
 
