@@ -1,145 +1,172 @@
 package com.kinh.gmsprotect
 
-import android.app.Activity
 import android.content.Context
-import android.content.res.ColorStateList
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
-import android.os.SystemClock
-import android.view.View
-import android.view.animation.OvershootInterpolator
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.ProgressBar
-import android.widget.TextView
+import android.util.Log
 
-/**
- * A one-shot, UI-only verification animation for the Google Play Services row.
- * This class never edits settings, sends MiPush, schedules work, or checks FCM
- * connectivity. The actual protect/ensure work remains in the existing core.
- */
-object GoogleServiceCheckUi {
-    private const val MIN_VISIBLE_SPINNER_MS = 900L
+object GmsProtector {
+    private const val TAG = "GmsProtector"
 
-    /** Runs once when the main Settings screen is constructed. */
-    fun checkOnce(
-        activity: Activity, row: LinearLayout,
-        requestResult: GmsProtector.Result
-    ) {
-        // row(icon, textColumn) is built in SettingsListUi with nonempty subtitle.
-        val textColumn = row.getChildAt(1) as LinearLayout
-        val subtitle = textColumn.getChildAt(1) as TextView
-        subtitle.setText(R.string.settings14_checking)
-        subtitle.setTextColor(UiKit.MUTED)
+    const val GMS_PACKAGE = "com.google.android.gms"
+    const val ACTION_REFRESH_MIPUSH = "com.xiaomi.mipush.REFRESH_WHITE_LIST_ACTION"
 
-        // Replays must replace the previous indicator rather than append a new one.
-        val previous = if (row.tag is View) row.tag as View else null
-        if (previous != null && previous.parent === row) row.removeView(previous)
-        val size = UiKit.dp(activity, 24)
-        val spinner = ProgressBar(activity, null, android.R.attr.progressBarStyleSmall).apply {
-            isIndeterminate = true
-            indeterminateTintList = ColorStateList.valueOf(UiKit.PRIMARY)
-            contentDescription = activity.getString(R.string.settings14_checking)
-        }
-        val spinnerLp = LinearLayout.LayoutParams(size, size).apply {
-            leftMargin = UiKit.dp(activity, 12)
-            rightMargin = UiKit.dp(activity, 8)
-        }
-        row.addView(spinner, spinnerLp)
-        // Per-run token: a stale verification result must not replace a newer one.
-        row.tag = spinner
+    enum class Result { SENT, GMS_MISSING, FAILED, UNSUPPORTED }
+    enum class HyperOsProtectionResult { SENT, GMS_MISSING, FAILED }
 
-        val app = activity.applicationContext
-        val started = SystemClock.uptimeMillis()
-        val main = Handler(Looper.getMainLooper())
-        // Read Settings.System and scheduled-job state off the UI thread so
-        // animations do not block when system_server is busy.
-        Thread({
-            val outcome = readOutcome(app, requestResult)
-            val wait = Math.max(
-                0L, MIN_VISIBLE_SPINNER_MS
-                        - (SystemClock.uptimeMillis() - started)
-            )
-            main.postDelayed({
-                // A navigation or Activity recreation can detach the old row.
-                if (activity.isFinishing()
-                    || (Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())
-                    || !row.isAttachedToWindow() || row.tag !== spinner
-                ) return@postDelayed
-                render(activity, row, spinner, subtitle, outcome)
-            }, wait)
-        }, "GMS-UI-Check").start()
+    fun protect(context: Context): Result {
+        return protect(context, null)
     }
 
-    private fun readOutcome(app: Context, requestResult: GmsProtector.Result): Outcome {
-        if (requestResult == GmsProtector.Result.GMS_MISSING) return Outcome.GMS_MISSING
-        return try {
-            // Every green indicator is grounded in a directly readable system value.
-            val millet = MilletNoRestrict.containsGms(app)
-                    && MilletNoRestrict.containsPlayStore(app)
-                    && MilletNoRestrict.containsSelf(app)
-            val watch = !MilletWatchScheduler.isSupported()
-                    || MilletWatchScheduler.isScheduled(app)
-            var game = true
-            if (GameWatchCore.isEnabled(app)) {
-                val raw = GameWatchCore.raw(app)
-                game = GameWatchCore.contains(raw, GameWatchCore.GMS)
-                        && GameWatchCore.contains(raw, app.packageName)
-                        && GameWatchScheduler.isPending(app)
+    fun protect(context: Context, recoveryFinished: Runnable?): Result {
+        val app = context.applicationContext
+        Log.i(TAG, "protect START package=" + app.packageName)
+
+        // 1. Kiểm tra GMS có tồn tại không
+        try {
+            val info: ApplicationInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                app.packageManager.getApplicationInfo(
+                    GMS_PACKAGE,
+                    PackageManager.ApplicationInfoFlags.of(0L)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                app.packageManager.getApplicationInfo(GMS_PACKAGE, 0)
             }
-            if (!millet || !watch || !game) return Outcome.ATTENTION
-            // SENT only means the MiPush protection request was dispatched.
-            if (requestResult == GmsProtector.Result.SENT) Outcome.VERIFIED_REQUEST_SENT else Outcome.REQUEST_FAILED
-        } catch (ignored: Throwable) {
-            // Unknown readings are not treated as success.
-            Outcome.ATTENTION
+            if (info.uid <= 0) {
+                Log.w(TAG, "protect STOP GMS_MISSING uid=" + info.uid)
+                runCompletion(recoveryFinished)
+                return Result.GMS_MISSING
+            }
+        } catch (_: PackageManager.NameNotFoundException) {
+            Log.w(TAG, "protect STOP GMS_MISSING")
+            runCompletion(recoveryFinished)
+            return Result.GMS_MISSING
+        } catch (t: Throwable) {
+            Log.w(
+                TAG,
+                "GMS package probe failed; continuing error=" +
+                    t.javaClass.simpleName + ":" + t.message
+            )
+        }
+
+        // 2. Kích hoạt Millet Whitelist
+        val milletResult = MilletNoRestrict.ensureGms(app)
+        val milletOk = milletResult == MilletNoRestrict.Result.ADDED ||
+            milletResult == MilletNoRestrict.Result.ALREADY_PRESENT
+
+        Log.i(
+            TAG,
+            "MILLET result=" + milletResult +
+                " canWrite=" + MilletNoRestrict.canWrite(app) +
+                " containsGms=" + MilletNoRestrict.containsGms(app)
+        )
+
+        if (!milletOk) {
+            Log.e(TAG, "protect FAILED because MILLET is not active result=$milletResult")
+            runCompletion(recoveryFinished)
+            return Result.FAILED
+        }
+
+        // 3. Gửi MiPush Whitelist Broadcast và hoàn tất
+        return try {
+            GmsBindingProbe.ensureBound(app)
+
+            val mipushSent = continueProtection(app, recoveryFinished)
+            if (!mipushSent) {
+                Log.e(TAG, "protect FAILED because MiPush protect broadcast was not sent")
+                return Result.FAILED
+            }
+
+            Log.i(TAG, "protect DONE result=SENT")
+            Result.SENT
+        } catch (t: Throwable) {
+            Log.e(
+                TAG,
+                "protect FAILED after MILLET error=" +
+                    t.javaClass.simpleName + ":" + t.message,
+                t
+            )
+            runCompletion(recoveryFinished)
+            Result.FAILED
         }
     }
 
-    private fun render(
-        activity: Activity, row: LinearLayout, spinner: View,
-        subtitle: TextView, result: Outcome
-    ) {
-        row.removeView(spinner)
-        val ok = result == Outcome.VERIFIED_REQUEST_SENT
-        val textRes = when (result) {
-            Outcome.VERIFIED_REQUEST_SENT -> R.string.settings14_verified
-            Outcome.GMS_MISSING -> R.string.gms_missing
-            Outcome.REQUEST_FAILED -> R.string.settings14_request_failed
-            else -> R.string.settings14_attention
-        }
-        subtitle.setText(textRes)
-        subtitle.setTextColor(if (ok) UiKit.MUTED else UiKit.ERROR)
-        val image = ImageView(activity).apply {
-            setImageResource(
-                if (ok) R.drawable.sg_ic_verified_check
-                else R.drawable.sg_ic_check_attention
+    fun sendHyperOsProtectionRequest(context: Context): HyperOsProtectionResult {
+        val app = context.applicationContext
+
+        try {
+            val info: ApplicationInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                app.packageManager.getApplicationInfo(
+                    GMS_PACKAGE,
+                    PackageManager.ApplicationInfoFlags.of(0L)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                app.packageManager.getApplicationInfo(GMS_PACKAGE, 0)
+            }
+            if (info.uid <= 0) {
+                Log.w(TAG, "HyperOS protection request skipped: GMS missing uid=" + info.uid)
+                return HyperOsProtectionResult.GMS_MISSING
+            }
+        } catch (_: PackageManager.NameNotFoundException) {
+            Log.w(TAG, "HyperOS protection request skipped: GMS missing")
+            return HyperOsProtectionResult.GMS_MISSING
+        } catch (t: Throwable) {
+            Log.w(
+                TAG,
+                "GMS package probe failed before HyperOS protection request; continuing error=" +
+                    t.javaClass.simpleName + ":" + t.message
             )
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            contentDescription = activity.getString(
-                if (ok)
-                    R.string.settings14_check_verified_a11y
-                else
-                    R.string.settings14_check_attention_a11y
+        }
+
+        return try {
+            val intent = Intent(ACTION_REFRESH_MIPUSH).apply {
+                putExtra("pkgName", GMS_PACKAGE)
+                putExtra("option", 1)
+            }
+            app.sendBroadcast(intent)
+            CompatibilityVerification.markHyperOsProtectionRequestSent(app)
+            Log.i(TAG, "MiPush protect broadcast SENT pkg=$GMS_PACKAGE")
+            HyperOsProtectionResult.SENT
+        } catch (t: Throwable) {
+            Log.e(
+                TAG,
+                "MiPush protect broadcast FAILED error=" +
+                    t.javaClass.simpleName + ":" + t.message,
+                t
             )
+            HyperOsProtectionResult.FAILED
         }
-        val lp = LinearLayout.LayoutParams(
-            UiKit.dp(activity, 24), UiKit.dp(activity, 24)
-        ).apply {
-            leftMargin = UiKit.dp(activity, 12)
-            rightMargin = UiKit.dp(activity, 8)
-        }
-        row.addView(image, lp)
-        row.tag = image
-        image.alpha = 0f
-        image.scaleX = 0.65f
-        image.scaleY = 0.65f
-        image.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(260L)
-            .setInterpolator(OvershootInterpolator(1.2f)).start()
     }
 
-    private enum class Outcome {
-        VERIFIED_REQUEST_SENT, REQUEST_FAILED, ATTENTION, GMS_MISSING
+    private fun continueProtection(app: Context, recoveryFinished: Runnable?): Boolean {
+        val request = sendHyperOsProtectionRequest(app)
+        if (request != HyperOsProtectionResult.SENT) {
+            runCompletion(recoveryFinished)
+            return false
+        }
+
+        try {
+            FcmReconnect.recoverIfDisconnected(app, recoveryFinished)
+        } catch (t: Throwable) {
+            Log.w(
+                TAG,
+                "FCM recovery failed after MiPush send error=" +
+                    t.javaClass.simpleName + ":" + t.message
+            )
+            runCompletion(recoveryFinished)
+        }
+        return true
+    }
+
+    private fun runCompletion(completion: Runnable?) {
+        if (completion == null) return
+        try {
+            completion.run()
+        } catch (_: Throwable) {
+        }
     }
 }
