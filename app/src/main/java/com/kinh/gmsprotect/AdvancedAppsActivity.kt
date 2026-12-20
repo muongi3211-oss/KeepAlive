@@ -12,26 +12,27 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.Editable
+import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.EditText
-import android.widget.ListView
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.ScrollView
-import android.widget.FrameLayout
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
-import android.text.TextUtils
-
+import java.text.Collator
 import java.util.ArrayList
 import java.util.Collections
+import java.util.HashSet
 import java.util.LinkedHashMap
 import java.util.Locale
-import java.text.Collator
 
 class AppChoice(val pkg: String, val label: String, val system: Boolean)
 class PickerHolder(val icon: ImageView, val name: TextView, val pkg: TextView)
@@ -46,8 +47,6 @@ class AdvancedAppsActivity : Activity() {
     private var lastWritePermission = false
     private var pendingInstalledAppsSettings = false
     private var infoExpanded = false
-    private var gameRawSnapshot: String? = null
-    private var gameSnapshotReadable = false
     private var milletRawSnapshot: String? = null
     private var milletSnapshotReadable = false
 
@@ -58,12 +57,21 @@ class AdvancedAppsActivity : Activity() {
 
     private fun dp(px: Int): Int = UiKit.dp(this, px)
     private fun full(): LinearLayout.LayoutParams = LinearLayout.LayoutParams(-1, -2)
-    private fun spaceBottom(dp: Int): LinearLayout.LayoutParams {
+    private fun spaceBottom(marginDp: Int): LinearLayout.LayoutParams {
         val lp = full()
-        lp.bottomMargin = dp(dp)
+        lp.bottomMargin = dp(marginDp)
         return lp
     }
     private fun toast(res: Int) { Toast.makeText(this, res, Toast.LENGTH_SHORT).show() }
+
+    private fun getAppInfo(pkg: String): ApplicationInfo {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getApplicationInfo(pkg, 0)
+        }
+    }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -73,14 +81,16 @@ class AdvancedAppsActivity : Activity() {
             UiKit.PRIMARY_DARK
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
         }
         window.navigationBarColor = UiKit.SURFACE
-        if (Build.VERSION.SDK_INT >= 26) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility =
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         }
-        lastWritePermission = GameWatchCore.canWrite(this)
+        lastWritePermission = MilletNoRestrict.canWrite(this)
         if (state != null) {
             detailPkg = state.getString("advanced_detail_pkg")
             pendingInstalledAppsSettings = state.getBoolean("advanced_pending_installed_apps", false)
@@ -101,17 +111,15 @@ class AdvancedAppsActivity : Activity() {
             showList()
             return
         }
+        @Suppress("DEPRECATION")
         super.onBackPressed()
     }
 
     override fun onResume() {
         super.onResume()
-        val writeAllowed = GameWatchCore.canWrite(this)
+        val writeAllowed = MilletNoRestrict.canWrite(this)
         if (writeAllowed && !lastWritePermission) {
             AdvancedAppProtector.maintain(this, "WRITE_SETTINGS_GRANTED")
-            if (GameWatchScheduler.shouldWatch(this)) {
-                GameWatchScheduler.ensure(this, "ADV_ACCESS_GRANTED")
-            }
         }
         lastWritePermission = writeAllowed
         val continueAdd = pendingInstalledAppsSettings && canReadInstalledApps()
@@ -122,7 +130,7 @@ class AdvancedAppsActivity : Activity() {
             mainScroll?.post { mainScroll?.scrollTo(0, scrollY) }
             if (continueAdd) {
                 mainScroll?.post {
-                    if (!isFinishing() && detailPkg == null) {
+                    if (!isFinishing && detailPkg == null) {
                         selectInstalledApp()
                     }
                 }
@@ -134,16 +142,19 @@ class AdvancedAppsActivity : Activity() {
         val frame = FrameLayout(this).apply {
             setBackgroundColor(UiKit.BG)
         }
-        mainScroll = ScrollView(this).apply {
+        val scroll = ScrollView(this).apply {
             isFillViewport = true
         }
-        content = LinearLayout(this).apply {
+        mainScroll = scroll
+        val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-        UiKit.applyBottomSystemInset(content!!)
-        mainScroll?.addView(content, FrameLayout.LayoutParams(-1, -2))
-        frame.addView(mainScroll, FrameLayout.LayoutParams(-1, -1))
-        collapsingHeader = SettingsMotion.collapsingBar(this, frame, mainScroll!!,
+        content = container
+        UiKit.applyBottomSystemInset(container)
+        scroll.addView(container, FrameLayout.LayoutParams(-1, -2))
+        frame.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+        collapsingHeader = SettingsMotion.collapsingBar(
+            this, frame, scroll,
             getString(R.string.adv_title)
         ) {
             if (detailPkg != null) showList() else finish()
@@ -155,29 +166,16 @@ class AdvancedAppsActivity : Activity() {
     private fun render() {
         val currentContent = content ?: return
         currentContent.removeAllViews()
-        gameRawSnapshot = null
-        gameSnapshotReadable = false
-        try {
-            gameRawSnapshot = GameWatchCore.raw(this)
-            gameSnapshotReadable = true
-        } catch (ignored: Throwable) {
-        }
         milletRawSnapshot = null
         milletSnapshotReadable = false
         try {
             milletRawSnapshot = Settings.System.getString(contentResolver, MilletNoRestrict.KEY)
             milletSnapshotReadable = true
-        } catch (ignored: Throwable) {
+        } catch (_: Throwable) {
         }
         val selected = AdvancedAppStore.list(this)
         if (detailPkg != null) {
-            var current: AdvancedAppStore.Entry? = null
-            for (e in selected) {
-                if (e.pkg == detailPkg) {
-                    current = e
-                    break
-                }
-            }
+            val current = selected.firstOrNull { it.pkg == detailPkg }
             if (current != null) {
                 collapsingHeader?.setTitle(getString(R.string.adv_detail_title))
                 collapsingHeader?.setCompactOnly(true)
@@ -210,7 +208,7 @@ class AdvancedAppsActivity : Activity() {
         ) { onAddAppClicked() }
         currentContent.addView(actionGroup, spaceBottom(12))
 
-        if (!GameWatchCore.canWrite(this)) {
+        if (!MilletNoRestrict.canWrite(this)) {
             val warning = SettingsListUi.group(this)
             SettingsListUi.row(
                 this, warning, R.drawable.sg_ic_settings, getString(R.string.adv_open_access),
@@ -288,9 +286,9 @@ class AdvancedAppsActivity : Activity() {
             R.string.adv_help_watcher_title, R.string.adv_help_watcher_desc
         )
         val jobInfo = UiKit.muted(
-            this, getString(
+            this,
+            getString(
                 R.string.adv_jobs_status,
-                getString(if (GameWatchScheduler.isPending(this)) R.string.adv_job_yes else R.string.adv_job_no),
                 getString(if (MilletWatchScheduler.isScheduled(this)) R.string.adv_job_yes else R.string.adv_job_no)
             ),
             12f
@@ -342,14 +340,14 @@ class AdvancedAppsActivity : Activity() {
         detailPkg = pkg
         render()
         mainScroll?.scrollTo(0, 0)
-        SettingsMotion.enter(content!!)
+        content?.let { SettingsMotion.enter(it) }
     }
 
     private fun showList() {
         detailPkg = null
         render()
         mainScroll?.post { mainScroll?.scrollTo(0, previousScrollY) }
-        SettingsMotion.enter(content!!)
+        content?.let { SettingsMotion.enter(it) }
     }
 
     private fun milletInSnapshot(packageName: String): Boolean {
@@ -365,40 +363,30 @@ class AdvancedAppsActivity : Activity() {
         var status = SettingsListUi.NEUTRAL
         var statusRes = R.string.settings16_special_unknown
         try {
-            packageManager.getApplicationInfo(GameWatchCore.GMS, 0)
-            if (milletSnapshotReadable
-                && (!GameWatchCore.isEnabled(this) || gameSnapshotReadable)
-            ) {
-                val milletOk = milletInSnapshot(GameWatchCore.GMS)
+            getAppInfo(MilletNoRestrict.GMS_PACKAGE)
+            if (milletSnapshotReadable) {
+                val milletOk = milletInSnapshot(MilletNoRestrict.GMS_PACKAGE)
                         && milletInSnapshot(MilletNoRestrict.PLAY_STORE_PACKAGE)
                         && milletInSnapshot(packageName)
                 val watcherOk = !MilletWatchScheduler.isSupported()
                         || MilletWatchScheduler.isScheduled(this)
-                var gameOk = true
-                if (GameWatchCore.isEnabled(this)) {
-                    gameOk = GameWatchCore.contains(gameRawSnapshot, GameWatchCore.GMS)
-                            && GameWatchCore.contains(gameRawSnapshot, packageName)
-                            && GameWatchScheduler.isPending(this)
-                            && GameWatchCore.canWrite(this)
-                }
-                status = if (milletOk && watcherOk && gameOk) SettingsListUi.GOOD else SettingsListUi.BAD
+                status = if (milletOk && watcherOk) SettingsListUi.GOOD else SettingsListUi.BAD
                 statusRes = if (status == SettingsListUi.GOOD)
                     R.string.settings16_special_verified
                 else
                     R.string.settings16_special_attention
             }
-        } catch (missing: PackageManager.NameNotFoundException) {
+        } catch (_: PackageManager.NameNotFoundException) {
             status = SettingsListUi.BAD
             statusRes = R.string.settings16_special_missing
-        } catch (ignored: Throwable) {
+        } catch (_: Throwable) {
         }
 
-        val markerIcon = if (status == SettingsListUi.GOOD)
-            R.drawable.sg_ic_verified_check
-        else if (status == SettingsListUi.BAD)
-            R.drawable.sg_ic_status_error
-        else
-            R.drawable.sg_ic_status_pending
+        val markerIcon = when (status) {
+            SettingsListUi.GOOD -> R.drawable.sg_ic_verified_check
+            SettingsListUi.BAD -> R.drawable.sg_ic_status_error
+            else -> R.drawable.sg_ic_status_pending
+        }
         val verifiedStatus = getString(statusRes)
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -410,7 +398,7 @@ class AdvancedAppsActivity : Activity() {
                     + ". " + verifiedStatus)
         }
 
-        val icon = appIcon(GameWatchCore.GMS)
+        val icon = appIcon(MilletNoRestrict.GMS_PACKAGE)
         val iconLp = LinearLayout.LayoutParams(dp(44), dp(44)).apply {
             rightMargin = dp(12)
         }
@@ -456,8 +444,7 @@ class AdvancedAppsActivity : Activity() {
     private fun buildAppSummary(entry: AdvancedAppStore.Entry): View {
         val state = inspect(entry)
         val statuses = intArrayOf(
-            state.autostart.kind, state.doze.kind, state.millet.kind,
-            state.game.kind, state.mipush.kind
+            state.autostart.kind, state.doze.kind, state.millet.kind, state.mipush.kind
         )
         var passed = 0
         var attention = 0
@@ -549,7 +536,7 @@ class AdvancedAppsActivity : Activity() {
         }
         try {
             icon.setImageDrawable(packageManager.getApplicationIcon(pkg))
-        } catch (ignored: Throwable) {
+        } catch (_: Throwable) {
             icon.setImageResource(android.R.drawable.sym_def_app_icon)
         }
         return icon
@@ -576,7 +563,7 @@ class AdvancedAppsActivity : Activity() {
         val icon = ImageView(this)
         try {
             icon.setImageDrawable(pm.getApplicationIcon(entry.pkg))
-        } catch (ignored: Throwable) {
+        } catch (_: Throwable) {
             icon.setImageResource(android.R.drawable.sym_def_app_icon)
         }
         val iconLp = LinearLayout.LayoutParams(dp(46), dp(46)).apply {
@@ -597,7 +584,7 @@ class AdvancedAppsActivity : Activity() {
         }
         nameBox.addView(packageLine, full())
         header.addView(nameBox, LinearLayout.LayoutParams(0, -2, 1f))
-        
+
         val main = Switch(this).apply {
             isChecked = entry.enabled
             contentDescription = getString(R.string.adv_enable_app, appLabel(entry.pkg))
@@ -624,26 +611,25 @@ class AdvancedAppsActivity : Activity() {
 
         page.addView(SettingsListUi.heading(this, getString(R.string.ui_adv_permission_section)), full())
         val permissions = SettingsListUi.group(this)
-        addStatusRow(permissions, getString(R.string.adv_autostart), state.autostart,
-            R.string.adv_configure) { openAutostartSettings(entry.pkg) }
+        addStatusRow(
+            permissions, getString(R.string.adv_autostart), state.autostart,
+            R.string.adv_configure
+        ) { openAutostartSettings(entry.pkg) }
         addStatusRow(permissions, getString(R.string.adv_android_doze), state.doze, 0, null)
         addStatusRow(permissions, getString(R.string.adv_millet), state.millet, 0, null)
-        addStatusRow(permissions, getString(R.string.adv_xiaomi_battery), state.battery,
-            R.string.adv_configure) { openXiaomiBatterySettings(entry.pkg) }
+        addStatusRow(
+            permissions, getString(R.string.adv_xiaomi_battery), state.battery,
+            R.string.adv_configure
+        ) { openXiaomiBatterySettings(entry.pkg) }
         page.addView(permissions, full())
         addDetailNote(page, R.string.adv_pin_read_note)
 
         page.addView(SettingsListUi.heading(this, getString(R.string.adv_auto_layers)), full())
         val automatic = SettingsListUi.group(this)
-        if (entry.enabled && !GameWatchCore.canWrite(this)) {
-            addDetailNote(page, R.string.adv_write_required)
-        }
         addStatusRow(
             automatic, getString(R.string.adv_game), state.game,
-            if (!GameWatchCore.canWrite(this) && entry.enabled) R.string.adv_open_access else 0
-        ) {
-            if (!GameWatchCore.canWrite(this) && entry.enabled) openWriteSettings()
-        }
+            R.string.adv_configure
+        ) { openXiaomiBatterySettings(entry.pkg) }
         addStatusRow(automatic, getString(R.string.adv_mipush), state.mipush, 0, null)
         page.addView(automatic, full())
         addDetailNote(page, R.string.adv_mipush_legend)
@@ -680,7 +666,7 @@ class AdvancedAppsActivity : Activity() {
 
     private fun inspect(entry: AdvancedAppStore.Entry): AdvancedAppStatusReader.Snapshot {
         return AdvancedAppStatusReader.read(
-            this, entry, gameRawSnapshot, gameSnapshotReadable,
+            this, entry, null, false,
             milletRawSnapshot, milletSnapshotReadable
         )
     }
@@ -691,23 +677,18 @@ class AdvancedAppsActivity : Activity() {
         actionLabel: Int, click: View.OnClickListener?
     ) {
         val kind = status.kind
-        val iconRes = if (kind == AdvancedAppStatusReader.VERIFIED
-            || kind == AdvancedAppStatusReader.SENT_UNVERIFIED
-        )
-            R.drawable.sg_ic_verified_check
-        else if (kind == AdvancedAppStatusReader.ATTENTION)
-            R.drawable.sg_ic_status_error
-        else
-            R.drawable.sg_ic_status_pending
-            
-        val tint = if (kind == AdvancedAppStatusReader.VERIFIED
-            || kind == AdvancedAppStatusReader.SENT_UNVERIFIED
-        )
-            UiKit.SUCCESS
-        else if (kind == AdvancedAppStatusReader.ATTENTION)
-            UiKit.ERROR
-        else
-            UiKit.MUTED
+        val iconRes = when (kind) {
+            AdvancedAppStatusReader.VERIFIED, AdvancedAppStatusReader.SENT_UNVERIFIED ->
+                R.drawable.sg_ic_verified_check
+            AdvancedAppStatusReader.ATTENTION -> R.drawable.sg_ic_status_error
+            else -> R.drawable.sg_ic_status_pending
+        }
+        val tint = when (kind) {
+            AdvancedAppStatusReader.VERIFIED, AdvancedAppStatusReader.SENT_UNVERIFIED ->
+                UiKit.SUCCESS
+            AdvancedAppStatusReader.ATTENTION -> UiKit.ERROR
+            else -> UiKit.MUTED
+        }
 
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -766,13 +747,12 @@ class AdvancedAppsActivity : Activity() {
     }
 
     private fun supportsInstalledAppsPermission(): Boolean {
-        if (Build.VERSION.SDK_INT < 23) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
         return try {
-            val permission = packageManager.getPermissionInfo(INSTALLED_APPS_PERMISSION, 0)
-            permission != null
-        } catch (unsupported: PackageManager.NameNotFoundException) {
+            packageManager.getPermissionInfo(INSTALLED_APPS_PERMISSION, 0) != null
+        } catch (_: PackageManager.NameNotFoundException) {
             false
-        } catch (restricted: Throwable) {
+        } catch (_: Throwable) {
             true
         }
     }
@@ -781,7 +761,7 @@ class AdvancedAppsActivity : Activity() {
         if (!supportsInstalledAppsPermission()) return true
         return try {
             checkSelfPermission(INSTALLED_APPS_PERMISSION) == PackageManager.PERMISSION_GRANTED
-        } catch (ignored: Throwable) {
+        } catch (_: Throwable) {
             false
         }
     }
@@ -805,8 +785,9 @@ class AdvancedAppsActivity : Activity() {
             selectInstalledApp()
             return
         }
-        if (Build.VERSION.SDK_INT >= 23 && supportsInstalledAppsPermission()) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && supportsInstalledAppsPermission()) {
             try {
+                @Suppress("DEPRECATION")
                 requestPermissions(arrayOf(INSTALLED_APPS_PERMISSION), REQUEST_INSTALLED_APPS)
                 return
             } catch (unsupported: Throwable) {
@@ -816,13 +797,19 @@ class AdvancedAppsActivity : Activity() {
         showManualInstalledAppsPermission()
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+    @Deprecated("Deprecated in Java")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<String>,
+        grantResults: IntArray
+    ) {
+        @Suppress("DEPRECATION")
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != REQUEST_INSTALLED_APPS) return
         if (canReadInstalledApps()) {
-            if (!isFinishing() && detailPkg == null) {
+            if (!isFinishing && detailPkg == null) {
                 mainScroll?.post {
-                    if (!isFinishing() && canReadInstalledApps()) selectInstalledApp()
+                    if (!isFinishing && canReadInstalledApps()) selectInstalledApp()
                 }
             }
         } else {
@@ -859,7 +846,7 @@ class AdvancedAppsActivity : Activity() {
                     Uri.parse("package:$packageName")
                 )
             )
-        } catch (ignored: Throwable) {
+        } catch (_: Throwable) {
             openAppDetails(packageName)
         }
     }
@@ -875,11 +862,6 @@ class AdvancedAppsActivity : Activity() {
 
     private fun afterChange() {
         AdvancedAppProtector.maintain(this, "USER_CHANGE")
-        if (GameWatchScheduler.shouldWatch(this)) {
-            GameWatchScheduler.ensure(this, "ADV_CHANGE")
-        } else {
-            GameWatchScheduler.cancel(this)
-        }
         val scrollY = mainScroll?.scrollY ?: 0
         render()
         mainScroll?.post { mainScroll?.scrollTo(0, scrollY) }
@@ -887,10 +869,9 @@ class AdvancedAppsActivity : Activity() {
 
     private fun appLabel(pkg: String): String {
         return try {
-            val pm = packageManager
-            val info = pm.getApplicationInfo(pkg, 0)
-            pm.getApplicationLabel(info).toString()
-        } catch (ignored: Throwable) {
+            val info = getAppInfo(pkg)
+            packageManager.getApplicationLabel(info).toString()
+        } catch (_: Throwable) {
             pkg
         }
     }
@@ -903,7 +884,7 @@ class AdvancedAppsActivity : Activity() {
         var limitedLauncherFallback = false
 
         fun looksRestricted(): Boolean {
-            return Math.max(applicationsReturned, packagesReturned) <= 5 && !limitedLauncherFallback
+            return maxOf(applicationsReturned, packagesReturned) <= 5 && !limitedLauncherFallback
         }
     }
 
@@ -912,12 +893,11 @@ class AdvancedAppsActivity : Activity() {
         val result = InstalledAppScan()
         val found = LinkedHashMap<String, ApplicationInfo>()
         try {
+            @Suppress("DEPRECATION")
             val apps = pm.getInstalledApplications(0)
-            result.applicationsReturned = apps?.size ?: 0
-            if (apps != null) {
-                for (info in apps) {
-                    if (info?.packageName != null) found[info.packageName] = info
-                }
+            result.applicationsReturned = apps.size
+            for (info in apps) {
+                found[info.packageName] = info
             }
         } catch (error: Throwable) {
             result.primaryFailed = true
@@ -926,38 +906,32 @@ class AdvancedAppsActivity : Activity() {
 
         if (result.applicationsReturned <= 5) {
             try {
+                @Suppress("DEPRECATION")
                 val packages = pm.getInstalledPackages(0)
-                result.packagesReturned = packages?.size ?: 0
-                if (packages != null) {
-                    for (item in packages) {
-                        if (item?.packageName == null) continue
-                        var info = item.applicationInfo
-                        if (info == null) {
-                            try {
-                                info = pm.getApplicationInfo(item.packageName, 0)
-                            } catch (ignored: Throwable) {
-                                continue
-                            }
-                        }
-                        found[item.packageName] = info
+                result.packagesReturned = packages.size
+                for (item in packages) {
+                    val info = item.applicationInfo ?: try {
+                        getAppInfo(item.packageName)
+                    } catch (_: Throwable) {
+                        continue
                     }
+                    found[item.packageName] = info
                 }
             } catch (error: Throwable) {
                 android.util.Log.w("AdvancedApps", "getInstalledPackages failed", error)
             }
         }
 
-        if (Math.max(result.applicationsReturned, result.packagesReturned) <= 5
+        if (maxOf(result.applicationsReturned, result.packagesReturned) <= 5
             && !supportsInstalledAppsPermission()
         ) {
             try {
                 val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                @Suppress("DEPRECATION")
                 val launchable = pm.queryIntentActivities(launcher, 0)
-                if (launchable != null) {
-                    for (activity in launchable) {
-                        val info = activity.activityInfo?.applicationInfo
-                        if (info?.packageName != null) found[info.packageName] = info
-                    }
+                for (activity in launchable) {
+                    val info = activity.activityInfo?.applicationInfo
+                    if (info != null) found[info.packageName] = info
                 }
                 result.limitedLauncherFallback = found.size > 5
             } catch (error: Throwable) {
@@ -970,7 +944,7 @@ class AdvancedAppsActivity : Activity() {
             if (!AdvancedAppStore.valid(this, pkg) || existing.contains(pkg)) continue
             val label = try {
                 pm.getApplicationLabel(info).toString()
-            } catch (error: Throwable) {
+            } catch (_: Throwable) {
                 pkg
             }
             val system = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
@@ -986,7 +960,7 @@ class AdvancedAppsActivity : Activity() {
             toast(R.string.adv_save_failed)
             return
         }
-        val existing: MutableSet<String> = java.util.HashSet()
+        val existing = HashSet<String>()
         for (e in current) existing.add(e.pkg)
         val scan = scanInstalledApps(existing)
         if (scan.looksRestricted()) {
@@ -1013,10 +987,12 @@ class AdvancedAppsActivity : Activity() {
             setPadding(dp(12), dp(5), dp(12), dp(8))
         }
         val note = UiKit.muted(
-            this, if (scan.limitedLauncherFallback)
+            this,
+            if (scan.limitedLauncherFallback)
                 getString(R.string.adv_installed_apps_limited_list)
             else
-                getString(R.string.adv_picker_note, all.size), 12.5f
+                getString(R.string.adv_picker_note, all.size),
+            12.5f
         )
         box.addView(note, spaceBottom(5))
         val search = EditText(this).apply {
@@ -1034,7 +1010,7 @@ class AdvancedAppsActivity : Activity() {
             override fun getCount(): Int = filtered.size
             override fun getItem(position: Int): Any = filtered[position]
             override fun getItemId(position: Int): Long = position.toLong()
-            override fun getView(position: Int, recycled: View?, parent: android.view.ViewGroup?): View {
+            override fun getView(position: Int, recycled: View?, parent: ViewGroup?): View {
                 val h: PickerHolder
                 val view: View
                 if (recycled == null) {
@@ -1076,7 +1052,7 @@ class AdvancedAppsActivity : Activity() {
                 h.pkg.text = item.pkg + if (item.system) "  ·  " + getString(R.string.adv_system_app) else ""
                 try {
                     h.icon.setImageDrawable(pm.getApplicationIcon(item.pkg))
-                } catch (ignored: Throwable) {
+                } catch (_: Throwable) {
                     h.icon.setImageResource(android.R.drawable.sym_def_app_icon)
                 }
                 return view
@@ -1089,7 +1065,7 @@ class AdvancedAppsActivity : Activity() {
             .setView(box)
             .setNegativeButton(android.R.string.cancel, null)
             .create()
-            
+
         list.setOnItemClickListener { _, _, position, _ ->
             if (position < 0 || position >= filtered.size) return@setOnItemClickListener
             val pkg = filtered[position].pkg
@@ -1101,7 +1077,7 @@ class AdvancedAppsActivity : Activity() {
             afterChange()
             showDetail(pkg)
         }
-        
+
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -1109,7 +1085,8 @@ class AdvancedAppsActivity : Activity() {
                 filtered.clear()
                 for (app in all) {
                     if (app.label.lowercase(Locale.ROOT).contains(filter)
-                        || app.pkg.lowercase(Locale.ROOT).contains(filter)) {
+                        || app.pkg.lowercase(Locale.ROOT).contains(filter)
+                    ) {
                         filtered.add(app)
                     }
                 }
@@ -1127,7 +1104,7 @@ class AdvancedAppsActivity : Activity() {
                 setPackage("com.miui.securitycenter")
             }
             startActivity(intent)
-        } catch (ignored: Throwable) {
+        } catch (_: Throwable) {
             openAppDetails(pkg)
         }
     }
@@ -1138,7 +1115,7 @@ class AdvancedAppsActivity : Activity() {
                 ComponentName("com.miui.powerkeeper", "com.miui.powerkeeper.ui.HiddenAppsConfigActivity")
             ).putExtra("package_name", pkg)
             startActivity(intent)
-        } catch (ignored: Throwable) {
+        } catch (_: Throwable) {
             openAppDetails(pkg)
         }
     }
@@ -1151,7 +1128,7 @@ class AdvancedAppsActivity : Activity() {
                     Uri.parse("package:$pkg")
                 )
             )
-        } catch (ignored: Throwable) {
+        } catch (_: Throwable) {
         }
     }
 }
