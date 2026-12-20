@@ -1,172 +1,86 @@
 package com.kinh.gmsprotect
 
+import android.app.AlarmManager
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 
-object GmsProtector {
-    private const val TAG = "GmsProtector"
+/**
+ * One-time upgrade cleanup of the discontinued optional background monitor.
+ * This class never starts a service, registers a receiver or schedules an alarm.
+ */
+object LegacyBackgroundCleanup {
+    private const val TAG = "LegacyBgCleanup"
+    private const val PREFS = "removed_background_monitor_v1"
+    private const val ALARM_REQUEST_CODE = 4108
+    private const val NOTIFICATION_ID = 4107
 
-    const val GMS_PACKAGE = "com.google.android.gms"
-    const val ACTION_REFRESH_MIPUSH = "com.xiaomi.mipush.REFRESH_WHITE_LIST_ACTION"
-
-    enum class Result { SENT, GMS_MISSING, FAILED, UNSUPPORTED }
-    enum class HyperOsProtectionResult { SENT, GMS_MISSING, FAILED }
-
-    fun protect(context: Context): Result {
-        return protect(context, null)
-    }
-
-    fun protect(context: Context, recoveryFinished: Runnable?): Result {
+    fun runOnce(context: Context) {
         val app = context.applicationContext
-        Log.i(TAG, "protect START package=" + app.packageName)
+        val storage = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                app.createDeviceProtectedStorageContext()
+            } catch (_: Throwable) {
+                app
+            }
+        } else {
+            app
+        }
+        val migration = storage.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (migration.getBoolean("complete", false)) return
 
-        // 1. Kiểm tra GMS có tồn tại không
         try {
-            val info: ApplicationInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                app.packageManager.getApplicationInfo(
-                    GMS_PACKAGE,
-                    PackageManager.ApplicationInfoFlags.of(0L)
+            // Disable the old user preference before cleaning historical artifacts.
+            storage.getSharedPreferences("aurogon_background_v1", Context.MODE_PRIVATE)
+                .edit()
+                .remove("enabled")
+                .commit()
+
+            val obsoleteService = Intent().apply {
+                component = ComponentName(
+                    app.packageName,
+                    "${app.packageName}.AurogonAllowlistService"
                 )
-            } else {
-                @Suppress("DEPRECATION")
-                app.packageManager.getApplicationInfo(GMS_PACKAGE, 0)
             }
-            if (info.uid <= 0) {
-                Log.w(TAG, "protect STOP GMS_MISSING uid=" + info.uid)
-                runCompletion(recoveryFinished)
-                return Result.GMS_MISSING
-            }
-        } catch (_: PackageManager.NameNotFoundException) {
-            Log.w(TAG, "protect STOP GMS_MISSING")
-            runCompletion(recoveryFinished)
-            return Result.GMS_MISSING
-        } catch (t: Throwable) {
-            Log.w(
-                TAG,
-                "GMS package probe failed; continuing error=" +
-                    t.javaClass.simpleName + ":" + t.message
-            )
-        }
-
-        // 2. Kích hoạt Millet Whitelist
-        val milletResult = MilletNoRestrict.ensureGms(app)
-        val milletOk = milletResult == MilletNoRestrict.Result.ADDED ||
-            milletResult == MilletNoRestrict.Result.ALREADY_PRESENT
-
-        Log.i(
-            TAG,
-            "MILLET result=" + milletResult +
-                " canWrite=" + MilletNoRestrict.canWrite(app) +
-                " containsGms=" + MilletNoRestrict.containsGms(app)
-        )
-
-        if (!milletOk) {
-            Log.e(TAG, "protect FAILED because MILLET is not active result=$milletResult")
-            runCompletion(recoveryFinished)
-            return Result.FAILED
-        }
-
-        // 3. Gửi MiPush Whitelist Broadcast và hoàn tất
-        return try {
-            GmsBindingProbe.ensureBound(app)
-
-            val mipushSent = continueProtection(app, recoveryFinished)
-            if (!mipushSent) {
-                Log.e(TAG, "protect FAILED because MiPush protect broadcast was not sent")
-                return Result.FAILED
+            try {
+                app.stopService(obsoleteService)
+            } catch (_: Throwable) {
             }
 
-            Log.i(TAG, "protect DONE result=SENT")
-            Result.SENT
-        } catch (t: Throwable) {
-            Log.e(
-                TAG,
-                "protect FAILED after MILLET error=" +
-                    t.javaClass.simpleName + ":" + t.message,
-                t
-            )
-            runCompletion(recoveryFinished)
-            Result.FAILED
-        }
-    }
-
-    fun sendHyperOsProtectionRequest(context: Context): HyperOsProtectionResult {
-        val app = context.applicationContext
-
-        try {
-            val info: ApplicationInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                app.packageManager.getApplicationInfo(
-                    GMS_PACKAGE,
-                    PackageManager.ApplicationInfoFlags.of(0L)
+            val obsoleteAlarm = Intent("com.kinh.gmsprotect.AUROGON_REFRESH_ALARM").apply {
+                component = ComponentName(
+                    app.packageName,
+                    "${app.packageName}.AurogonRefreshReceiver"
                 )
+            }
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
             } else {
-                @Suppress("DEPRECATION")
-                app.packageManager.getApplicationInfo(GMS_PACKAGE, 0)
+                PendingIntent.FLAG_NO_CREATE
             }
-            if (info.uid <= 0) {
-                Log.w(TAG, "HyperOS protection request skipped: GMS missing uid=" + info.uid)
-                return HyperOsProtectionResult.GMS_MISSING
+            val pending = PendingIntent.getBroadcast(app, ALARM_REQUEST_CODE, obsoleteAlarm, flags)
+            if (pending != null) {
+                val alarmManager = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                alarmManager?.cancel(pending)
+                pending.cancel()
             }
-        } catch (_: PackageManager.NameNotFoundException) {
-            Log.w(TAG, "HyperOS protection request skipped: GMS missing")
-            return HyperOsProtectionResult.GMS_MISSING
-        } catch (t: Throwable) {
-            Log.w(
-                TAG,
-                "GMS package probe failed before HyperOS protection request; continuing error=" +
-                    t.javaClass.simpleName + ":" + t.message
-            )
-        }
 
-        return try {
-            val intent = Intent(ACTION_REFRESH_MIPUSH).apply {
-                putExtra("pkgName", GMS_PACKAGE)
-                putExtra("option", 1)
+            val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            if (nm != null) {
+                nm.cancel(NOTIFICATION_ID)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    nm.deleteNotificationChannel("aurogon_allowlist_background")
+                }
             }
-            app.sendBroadcast(intent)
-            CompatibilityVerification.markHyperOsProtectionRequestSent(app)
-            Log.i(TAG, "MiPush protect broadcast SENT pkg=$GMS_PACKAGE")
-            HyperOsProtectionResult.SENT
-        } catch (t: Throwable) {
-            Log.e(
-                TAG,
-                "MiPush protect broadcast FAILED error=" +
-                    t.javaClass.simpleName + ":" + t.message,
-                t
-            )
-            HyperOsProtectionResult.FAILED
-        }
-    }
-
-    private fun continueProtection(app: Context, recoveryFinished: Runnable?): Boolean {
-        val request = sendHyperOsProtectionRequest(app)
-        if (request != HyperOsProtectionResult.SENT) {
-            runCompletion(recoveryFinished)
-            return false
-        }
-
-        try {
-            FcmReconnect.recoverIfDisconnected(app, recoveryFinished)
-        } catch (t: Throwable) {
-            Log.w(
-                TAG,
-                "FCM recovery failed after MiPush send error=" +
-                    t.javaClass.simpleName + ":" + t.message
-            )
-            runCompletion(recoveryFinished)
-        }
-        return true
-    }
-
-    private fun runCompletion(completion: Runnable?) {
-        if (completion == null) return
-        try {
-            completion.run()
-        } catch (_: Throwable) {
+            migration.edit().putBoolean("complete", true).apply()
+            Log.i(TAG, "Legacy background artifacts cleaned")
+        } catch (error: Throwable) {
+            // Keep the migration pending so it can retry next launch or boot.
+            Log.w(TAG, "Legacy cleanup deferred", error)
         }
     }
 }
