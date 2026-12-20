@@ -1,9 +1,9 @@
 package com.kinh.gmsprotect
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
-import android.text.TextUtils
 import android.util.Log
 import java.util.LinkedHashSet
 
@@ -16,6 +16,7 @@ object MilletNoRestrict {
 
     private const val PREFS = "millet_no_restrict_state"
     private const val PREF_LAST_GOOD = "last_good_$KEY"
+    private val LOCK = Any()
 
     enum class Result {
         ALREADY_PRESENT,
@@ -34,13 +35,13 @@ object MilletNoRestrict {
             false
         }
     }
-        
+
     fun canWrite(context: Context): Boolean {
         return try {
             val app = context.applicationContext
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
                 app.checkCallingOrSelfPermission(android.Manifest.permission.WRITE_SETTINGS) ==
-                        android.content.pm.PackageManager.PERMISSION_GRANTED
+                    PackageManager.PERMISSION_GRANTED
             } else {
                 Settings.System.canWrite(app)
             }
@@ -52,72 +53,78 @@ object MilletNoRestrict {
 
     fun containsGms(context: Context): Boolean = containsPackage(context, GMS_PACKAGE)
     fun containsPlayStore(context: Context): Boolean = containsPackage(context, PLAY_STORE_PACKAGE)
-    fun containsSelf(context: Context): Boolean = containsPackage(context, context.applicationContext.packageName)
+    fun containsSelf(context: Context): Boolean {
+        val app = context.applicationContext
+        return containsPackage(app, app.packageName)
+    }
 
     fun containsPackage(context: Context, packageName: String): Boolean {
-        try {
+        return try {
             val raw = Settings.System.getString(context.applicationContext.contentResolver, KEY)
-            return parse(raw).contains(packageName)
-        } catch (e: Throwable) {
-            return false
+            parse(raw).contains(packageName)
+        } catch (_: Throwable) {
+            false
         }
     }
 
     // Cung cấp đồng thời applyProtection và ensureGms để tương thích mọi tệp gọi
-    fun applyProtection(context: Context): Result {
-        return ensureGms(context)
-    }
+    fun applyProtection(context: Context): Result = ensureGms(context)
 
     fun ensureGms(context: Context): Result {
         val app = context.applicationContext
         if (!canWrite(app)) return Result.NO_PERMISSION
 
-        try {
-            val resolver = app.contentResolver
-            val before = Settings.System.getString(resolver, KEY)
-            val packages = parse(before)
+        synchronized(LOCK) {
+            return try {
+                val resolver = app.contentResolver
+                val before = Settings.System.getString(resolver, KEY)
+                val packages = parse(before)
 
-            val hasGms = packages.contains(GMS_PACKAGE)
-            val hasPlayStore = packages.contains(PLAY_STORE_PACKAGE)
-            val hasSelf = packages.contains(app.packageName)
+                val hasGms = packages.contains(GMS_PACKAGE)
+                val hasPlayStore = packages.contains(PLAY_STORE_PACKAGE)
+                val hasSelf = packages.contains(app.packageName)
 
-            if (hasGms && hasPlayStore && hasSelf) {
-                rememberLastGood(app, packages)
-                return Result.ALREADY_PRESENT
-            }
-
-            if (packages.isEmpty()) {
-                val cached = parse(readLastGood(app))
-                if (cached.isNotEmpty()) {
-                    packages.addAll(cached)
+                if (hasGms && hasPlayStore && hasSelf) {
+                    rememberLastGood(app, packages)
+                    return Result.ALREADY_PRESENT
                 }
+
+                if (packages.isEmpty()) {
+                    val cached = parse(readLastGood(app))
+                    if (cached.isNotEmpty()) {
+                        packages.addAll(cached)
+                    }
+                }
+
+                packages.add(GMS_PACKAGE)
+                packages.add(PLAY_STORE_PACKAGE)
+                packages.add(app.packageName)
+                val merged = packages.joinToString(",")
+
+                val writeAccepted = Settings.System.putString(resolver, KEY, merged)
+                if (!writeAccepted) return Result.FAILED
+
+                val after = Settings.System.getString(resolver, KEY)
+                val verified = parse(after)
+                if (!verified.contains(GMS_PACKAGE) ||
+                    !verified.contains(PLAY_STORE_PACKAGE) ||
+                    !verified.contains(app.packageName)
+                ) {
+                    return Result.VERIFY_FAILED
+                }
+
+                rememberLastGood(app, verified)
+                Result.ADDED
+            } catch (_: Throwable) {
+                Result.FAILED
             }
-
-            packages.add(GMS_PACKAGE)
-            packages.add(PLAY_STORE_PACKAGE)
-            packages.add(app.packageName)
-            val merged = TextUtils.join(",", packages)
-
-            val writeAccepted = Settings.System.putString(resolver, KEY, merged)
-            if (!writeAccepted) return Result.FAILED
-
-            val after = Settings.System.getString(resolver, KEY)
-            val verified = parse(after)
-            if (!verified.contains(GMS_PACKAGE) || !verified.contains(PLAY_STORE_PACKAGE) || !verified.contains(app.packageName)) {
-                return Result.VERIFY_FAILED
-            }
-
-            rememberLastGood(app, verified)
-            return Result.ADDED
-        } catch (e: Throwable) {
-            return Result.FAILED
         }
     }
 
     fun readRaw(context: Context): String {
         return try {
-            Settings.System.getString(context.applicationContext.contentResolver, KEY) ?: ""
-        } catch (e: Throwable) {
+            Settings.System.getString(context.applicationContext.contentResolver, KEY).orEmpty()
+        } catch (_: Throwable) {
             ""
         }
     }
@@ -127,7 +134,8 @@ object MilletNoRestrict {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             try {
                 return app.createDeviceProtectedStorageContext()
-            } catch (_: Throwable) {}
+            } catch (_: Throwable) {
+            }
         }
         return app
     }
@@ -143,14 +151,15 @@ object MilletNoRestrict {
 
     private fun rememberLastGood(context: Context, packages: LinkedHashSet<String>) {
         if (packages.isEmpty()) return
-        val normalized = TextUtils.join(",", packages)
+        val normalized = packages.joinToString(",")
         try {
             val prefs = prefsContext(context).getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val old = prefs.getString(PREF_LAST_GOOD, null)
             if (normalized != old) {
                 prefs.edit().putString(PREF_LAST_GOOD, normalized).apply()
             }
-        } catch (_: Throwable) {}
+        } catch (_: Throwable) {
+        }
     }
 
     private fun parse(raw: String?): LinkedHashSet<String> {
