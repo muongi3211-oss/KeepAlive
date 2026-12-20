@@ -9,9 +9,9 @@ import org.json.JSONObject
 import java.util.ArrayList
 import java.util.regex.Pattern
 
-/** User-managed packages: independent from mandatory GMS/Play Store/MILLET core.
+/**
+ * User-managed packages: independent from mandatory GMS/Play Store/MILLET core.
  * v1.0.5-beta4 migration: legacy mipush/game flags are ignored intentionally.
- * Saved enabled=false remains disabled; enabled=true always manages both layers.
  */
 object AdvancedAppStore {
     private const val PREFS = "advanced_apps_v1"
@@ -30,7 +30,8 @@ object AdvancedAppStore {
 
     fun valid(c: Context, pkg: String?): Boolean {
         return !TextUtils.isEmpty(pkg) && pkg!!.length <= 255 && PACKAGE.matcher(pkg).matches()
-                && pkg != c.packageName && pkg != GameWatchCore.GMS
+                && pkg != c.packageName
+                && pkg != MilletNoRestrict.GMS_PACKAGE
                 && pkg != MilletNoRestrict.PLAY_STORE_PACKAGE
     }
 
@@ -68,11 +69,9 @@ object AdvancedAppStore {
         if (changed == null || !valid(c, changed.pkg)) return false
         val rows = list(c).toMutableList()
         var replaced = false
-        var stateChanged = false
-        
+
         for (i in rows.indices) {
             if (rows[i].pkg == changed.pkg) {
-                stateChanged = rows[i].enabled != changed.enabled
                 rows[i] = changed
                 replaced = true
                 break
@@ -82,12 +81,7 @@ object AdvancedAppStore {
             if (rows.size >= MAX_APPS) return false
             rows.add(changed)
         }
-        val saved = write(c, rows)
-        if (saved && (!replaced || stateChanged)) {
-            val action = if (!replaced) "app_added" else if (changed.enabled) "app_enabled" else "app_disabled"
-            GameWatchJournal.event(c, action, changed.pkg)
-        }
-        return saved
+        return write(c, rows)
     }
 
     @Synchronized
@@ -100,11 +94,7 @@ object AdvancedAppStore {
                 removed = true
             }
         }
-        val saved = removed && write(c, rows)
-        if (saved) {
-            GameWatchJournal.event(c, "app_removed", pkg)
-        }
-        return saved
+        return removed && write(c, rows)
     }
 
     private fun write(c: Context, rows: List<Entry>): Boolean {
