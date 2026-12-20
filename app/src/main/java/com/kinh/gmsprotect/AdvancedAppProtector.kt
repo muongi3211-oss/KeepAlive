@@ -8,7 +8,6 @@ import android.util.Log
 
 /**
  * Best-effort maintenance for EXPLICITLY selected third-party packages.
- * Game Allowlist (GameWatch) integration has been removed to cut background wakeups.
  * MiPush uses an unacknowledged broadcast: "sent" is NOT "Xiaomi accepted".
  */
 object AdvancedAppProtector {
