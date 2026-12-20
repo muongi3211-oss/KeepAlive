@@ -3,6 +3,7 @@ package com.kinh.gmsprotect
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
+import kotlin.math.max
 
 /**
  * Stores only evidence that has actually happened on this device/ROM build.
@@ -73,7 +74,7 @@ object CompatibilityVerification {
     fun lastVerifiedTime(context: Context): Long {
         val prefs = prefs(context)
         if (!isCurrentBuild(prefs)) return 0L
-        return Math.max(
+        return max(
             prefs.getLong(KEY_WATCHER_LAST_MS, 0L),
             prefs.getLong(KEY_AUTO_REPAIR_LAST_MS, 0L)
         )
@@ -105,20 +106,19 @@ object CompatibilityVerification {
         return currentFingerprint() == prefs.getString(KEY_FINGERPRINT, "")
     }
 
-    private fun currentFingerprint(): String {
-        val fingerprint = Build.FINGERPRINT
-        return fingerprint ?: ""
-    }
+    private fun currentFingerprint(): String = Build.FINGERPRINT.orEmpty()
 
     private fun prefs(context: Context): SharedPreferences {
-        var app = context.applicationContext
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        val app = context.applicationContext
+        val storageContext = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             try {
-                app = app.createDeviceProtectedStorageContext()
-            } catch (ignored: Throwable) {
-                // Fall back to credential-protected storage below.
+                app.createDeviceProtectedStorageContext()
+            } catch (_: Throwable) {
+                app
             }
+        } else {
+            app
         }
-        return app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return storageContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     }
 }
