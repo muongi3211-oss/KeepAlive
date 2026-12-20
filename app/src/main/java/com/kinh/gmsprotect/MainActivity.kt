@@ -610,10 +610,16 @@ class MainActivity : Activity() {
         googleServiceCheckRow = googleServiceRow
         recheckGoogleRowAfterPause = false
         GoogleServiceCheckUi.checkOnce(this, googleServiceRow, protectResult)
+
+        val managedCount = try {
+            1 + AdvancedAppStore.activeCount(this)
+        } catch (_: Throwable) {
+            1
+        }
         SettingsListUi.row(
             this, protection, R.drawable.sg_ic_apps,
             getString(R.string.ui_section_apps),
-            getString(R.string.adv_main_desc, 1 + AdvancedAppStore.activeCount(this)),
+            getString(R.string.adv_main_desc, managedCount),
             null, SettingsListUi.NEUTRAL
         ) {
             openManagedApps()
@@ -825,8 +831,14 @@ class MainActivity : Activity() {
     }
 
     private fun openManagedApps() {
-        waitingAdvancedScreenReturn = true
-        startActivity(Intent(this, AdvancedAppsActivity::class.java))
+        try {
+            waitingAdvancedScreenReturn = true
+            startActivity(Intent(this, AdvancedAppsActivity::class.java))
+        } catch (t: Throwable) {
+            waitingAdvancedScreenReturn = false
+            android.util.Log.e("MainActivity", "Failed to open AdvancedAppsActivity", t)
+            toast(getString(R.string.adv_save_failed))
+        }
     }
 
     private fun buildAppInfoCard(): View {
