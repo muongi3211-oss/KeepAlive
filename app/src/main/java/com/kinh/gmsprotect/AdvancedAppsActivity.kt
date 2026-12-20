@@ -673,15 +673,36 @@ class AdvancedAppsActivity : Activity() {
     }
 
     private fun inspect(entry: AdvancedAppStore.Entry): AdvancedAppStatusReader.Snapshot {
-        return AdvancedAppStatusReader.read(
-            this, entry, null, false,
-            milletRawSnapshot, milletSnapshotReadable
-        )
+        return try {
+            AdvancedAppStatusReader.read(
+                this, entry, null, false,
+                milletRawSnapshot, milletSnapshotReadable
+            )
+        } catch (t: Throwable) {
+            android.util.Log.w("AdvancedApps", "inspect failed for ${entry.pkg}", t)
+            val unknown = AdvancedAppStatusReader.Status(AdvancedAppStatusReader.UNKNOWN, 0)
+            AdvancedAppStatusReader.Snapshot(
+                installed = AdvancedAppProtector.isInstalled(this, entry.pkg),
+                autostart = unknown,
+                doze = unknown,
+                millet = unknown,
+                battery = unknown,
+                game = unknown,
+                mipush = unknown
+            )
+        }
     }
 
     private fun formatStatusMessage(raw: Any?): String {
         return when (raw) {
-            is Int -> if (raw != 0) getString(raw) else ""
+            is Int -> {
+                if (raw == 0) ""
+                else try {
+                    getString(raw)
+                } catch (_: Throwable) {
+                    ""
+                }
+            }
             is CharSequence -> raw.toString()
             else -> raw?.toString() ?: ""
         }
