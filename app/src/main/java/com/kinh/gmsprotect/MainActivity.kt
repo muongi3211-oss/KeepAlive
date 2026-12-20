@@ -3,12 +3,8 @@ package com.kinh.gmsprotect
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ComponentName
-import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
-import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -17,14 +13,14 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
-import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import kotlin.math.max
+import kotlin.math.min
 
 class MainActivity : Activity() {
     companion object {
@@ -50,10 +46,12 @@ class MainActivity : Activity() {
             UiKit.PRIMARY_DARK
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
         }
         window.navigationBarColor = UiKit.SURFACE
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility =
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         }
@@ -61,13 +59,7 @@ class MainActivity : Activity() {
         protectResult = GmsProtector.protect(this)
         LegacyBackgroundCleanup.runOnce(this)
         MilletWatchScheduler.schedule(this)
-        if (GameWatchCore.isEnabled(this)) {
-            GameWatchCore.ensureTargets(this, "APP_OPEN")
-        }
         AdvancedAppProtector.maintain(this, "APP_OPEN")
-        if (GameWatchScheduler.shouldWatch(this)) {
-            GameWatchScheduler.ensure(this, "APP_OPEN")
-        }
 
         if (isSetupDone()) {
             showMainScreen()
@@ -77,20 +69,12 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
-        GameWatchEvidence.noteUi(this, false)
         recheckGoogleRowAfterPause = googleServiceCheckRow != null
         super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
-        GameWatchEvidence.noteUi(this, true)
-        if (GameWatchCore.isEnabled(this)) {
-            GameWatchCore.ensureTargets(this, "APP_RESUME")
-        }
-        if (GameWatchScheduler.shouldWatch(this)) {
-            GameWatchScheduler.ensure(this, "APP_RESUME")
-        }
 
         if (waitingAdvancedScreenReturn) {
             waitingAdvancedScreenReturn = false
@@ -116,10 +100,10 @@ class MainActivity : Activity() {
             else showOnboarding(2)
             return
         }
-        if (recheckGoogleRowAfterPause && isSetupDone()
-            && googleServiceCheckRow != null && googleServiceCheckRow!!.isAttachedToWindow()
-        ) {
-            GoogleServiceCheckUi.checkOnce(this, googleServiceCheckRow!!, protectResult)
+
+        val row = googleServiceCheckRow
+        if (recheckGoogleRowAfterPause && isSetupDone() && row != null && row.isAttachedToWindow) {
+            GoogleServiceCheckUi.checkOnce(this, row, protectResult)
         }
         recheckGoogleRowAfterPause = false
     }
@@ -129,10 +113,10 @@ class MainActivity : Activity() {
         val autostartManuallyConfirmed = getSharedPreferences(PREFS, MODE_PRIVATE)
             .getBoolean("autostart_manual_confirmed", false)
 
-        if (autostart == XiaomiSetupState.AutostartState.DENIED
-            || (autostart == XiaomiSetupState.AutostartState.UNKNOWN
-                    && !autostartManuallyConfirmed
-                    && !isSetupDone())
+        if (autostart == XiaomiSetupState.AutostartState.DENIED ||
+            (autostart == XiaomiSetupState.AutostartState.UNKNOWN &&
+                !autostartManuallyConfirmed &&
+                !isSetupDone())
         ) {
             showOnboarding(0)
             return
@@ -252,13 +236,13 @@ class MainActivity : Activity() {
     }
 
     private fun showOnboarding(step: Int) {
-        onboardingStep = Math.max(0, Math.min(2, step))
+        onboardingStep = max(0, min(2, step))
         val autostart = XiaomiSetupState.getAutostartState(this)
         val autostartManual = getSharedPreferences(PREFS, MODE_PRIVATE)
             .getBoolean("autostart_manual_confirmed", false)
         val complete = booleanArrayOf(
-            autostart == XiaomiSetupState.AutostartState.ALLOWED
-                    || (autostart == XiaomiSetupState.AutostartState.UNKNOWN && autostartManual),
+            autostart == XiaomiSetupState.AutostartState.ALLOWED ||
+                (autostart == XiaomiSetupState.AutostartState.UNKNOWN && autostartManual),
             MilletNoRestrict.canWrite(this),
             isBatteryUserConfirmed()
         )
@@ -301,8 +285,11 @@ class MainActivity : Activity() {
         }
         for (i in 0..2) {
             val segment = View(this)
-            val color = if (complete[i]) UiKit.SUCCESS
-            else if (i == onboardingStep) UiKit.PRIMARY else UiKit.BORDER
+            val color = when {
+                complete[i] -> UiKit.SUCCESS
+                i == onboardingStep -> UiKit.PRIMARY
+                else -> UiKit.BORDER
+            }
             segment.background = UiKit.rounded(color, 4, this@MainActivity)
             val lp = LinearLayout.LayoutParams(0, dp(5), 1f)
             if (i > 0) lp.leftMargin = dp(7)
@@ -352,9 +339,11 @@ class MainActivity : Activity() {
         val stepLabel = onboardingText(R.string.onboarding_instruction_label, 12.5f, UiKit.PRIMARY, true)
         page.addView(stepLabel, matchWidthWithBottom(dp(6)))
         val explanation = onboardingText(
-            if (onboardingStep == 0) R.string.autostart_body_auto
-            else if (onboardingStep == 1) R.string.system_access_message_auto
-            else R.string.battery_hyperos_check_limited,
+            when (onboardingStep) {
+                0 -> R.string.autostart_body_auto
+                1 -> R.string.system_access_message_auto
+                else -> R.string.battery_hyperos_check_limited
+            },
             12.5f, UiKit.MUTED, false
         ).apply {
             setLineSpacing(dp(2).toFloat(), 1f)
@@ -535,14 +524,15 @@ class MainActivity : Activity() {
             setPadding(0, dp(3), 0, 0)
         }
         label.addView(description, matchWidth())
-        val labelRes = if (done) (if (independentlyVerified)
-            R.string.onboarding_verified else R.string.onboarding_confirmed)
-        else
+        val labelRes = if (done) {
+            if (independentlyVerified) R.string.onboarding_verified else R.string.onboarding_confirmed
+        } else {
             R.string.onboarding_pending
+        }
         val statusLabel = onboardingText(
             labelRes, 11.5f,
-            if (done) (if (independentlyVerified) UiKit.SUCCESS else UiKit.MUTED)
-            else UiKit.MUTED, false
+            if (done && independentlyVerified) UiKit.SUCCESS else UiKit.MUTED,
+            false
         ).apply {
             setPadding(0, dp(3), 0, 0)
         }
@@ -554,10 +544,11 @@ class MainActivity : Activity() {
                 else R.drawable.sg_ic_status_pending
             )
             contentDescription = getString(
-                if (done) (if (independentlyVerified)
-                    R.string.onboarding_verified else R.string.onboarding_confirmed)
-                else
+                if (done) {
+                    if (independentlyVerified) R.string.onboarding_verified else R.string.onboarding_confirmed
+                } else {
                     R.string.onboarding_pending
+                }
             )
         }
         val statusLp = LinearLayout.LayoutParams(dp(21), dp(21)).apply {
@@ -590,7 +581,7 @@ class MainActivity : Activity() {
         setContentView(frame)
 
         SettingsMotion.largeTitle(this, page, getString(R.string.app_name))
-        
+
         val verify = SettingsListUi.group(this)
         SettingsListUi.row(
             this, verify, R.drawable.sg_ic_check,
@@ -614,8 +605,8 @@ class MainActivity : Activity() {
             showProtectionDetailsDialog()
         }
         googleServiceRow.contentDescription = getString(R.string.settings_gms_service_title) +
-                ". " + getString(R.string.settings_protection_details_desc)
-        
+            ". " + getString(R.string.settings_protection_details_desc)
+
         googleServiceCheckRow = googleServiceRow
         recheckGoogleRowAfterPause = false
         GoogleServiceCheckUi.checkOnce(this, googleServiceRow, protectResult)
@@ -736,18 +727,18 @@ class MainActivity : Activity() {
         group: LinearLayout, labelRes: Int,
         success: Boolean, requestOnly: Boolean
     ) {
-        val statusRes = if (requestOnly)
-            (if (success) R.string.ui_status_sent else R.string.settings105_mipush_not_sent)
-        else
+        val statusRes = if (requestOnly) {
+            if (success) R.string.ui_status_sent else R.string.settings105_mipush_not_sent
+        } else {
             if (success) R.string.ui_status_verified else R.string.ui_status_missing
-        val iconRes = if (success) R.drawable.sg_ic_verified_check
-        else R.drawable.sg_ic_status_error
+        }
+        val iconRes = if (success) R.drawable.sg_ic_verified_check else R.drawable.sg_ic_status_error
         val row = SettingsListUi.row(
             this, group, iconRes,
             getString(labelRes), getString(statusRes),
             null, if (success) SettingsListUi.GOOD else SettingsListUi.BAD, null
         )
-        (row.getChildAt(0) as ImageView).clearColorFilter()
+        (row.getChildAt(0) as? ImageView)?.clearColorFilter()
     }
 
     private fun buildSetupCardIfNeeded(): View? {
@@ -756,8 +747,7 @@ class MainActivity : Activity() {
         val gmsOk = MilletNoRestrict.containsGms(this)
         val playStoreOk = MilletNoRestrict.containsPlayStore(this)
         val selfOk = MilletNoRestrict.containsSelf(this)
-        val batteryPending = !isBatteryUserConfirmed()
-                || BatterySetupState.isBackgroundRestricted(this)
+        val batteryPending = !isBatteryUserConfirmed() || BatterySetupState.isBackgroundRestricted(this)
 
         val autostartMissing = autostart == XiaomiSetupState.AutostartState.DENIED
         val writeMissing = !writeAllowed
@@ -806,12 +796,13 @@ class MainActivity : Activity() {
                     protectResult = GmsProtector.protect(this)
                     toast(
                         getString(
-                            if (result == MilletNoRestrict.Result.ADDED
-                                || result == MilletNoRestrict.Result.ALREADY_PRESENT
-                            )
+                            if (result == MilletNoRestrict.Result.ADDED ||
+                                result == MilletNoRestrict.Result.ALREADY_PRESENT
+                            ) {
                                 R.string.system_access_applied
-                            else
+                            } else {
                                 R.string.system_access_apply_failed
+                            }
                         )
                     )
                     showMainScreen()
@@ -860,35 +851,37 @@ class MainActivity : Activity() {
     private fun openWriteSettingsAccess() {
         waitingWriteSettingsReturn = true
 
-        // 1. Thử ép mở trang "Quyền khác" (Other Permissions / PermissionsEditorActivity) chuyên sâu của Xiaomi MIUI/HyperOS
         try {
             val xiaomiIntent = Intent("miui.intent.action.APP_PERM_EDITOR").apply {
-                setClassName("com.miui.securitycenter", "com.miui.permcenter.permissions.PermissionsEditorActivity")
+                setClassName(
+                    "com.miui.securitycenter",
+                    "com.miui.permcenter.permissions.PermissionsEditorActivity"
+                )
                 putExtra("extra_pkgname", packageName)
             }
             startActivity(xiaomiIntent)
             return
-        } catch (_: Throwable) {}
+        } catch (_: Throwable) {
+        }
 
-        // 2. Thử mở màn hình quản lý quyền ứng dụng chung của MIUI/HyperOS
         try {
             val permIntent = Intent("miui.intent.action.APP_PERM_EDITOR").apply {
                 data = Uri.parse("package:$packageName")
             }
             startActivity(permIntent)
             return
-        } catch (_: Throwable) {}
+        } catch (_: Throwable) {
+        }
 
-        // 3. Fallback sang Intent quản lý Write Settings chuẩn của Android
         try {
             val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS).apply {
                 data = Uri.parse("package:$packageName")
             }
             startActivity(intent)
             return
-        } catch (_: Throwable) {}
+        } catch (_: Throwable) {
+        }
 
-        // 4. Fallback cuối cùng: Mở App Info tiêu chuẩn để người dùng tự bấm vào "Other permissions"
         try {
             val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                 data = Uri.parse("package:$packageName")
@@ -912,10 +905,10 @@ class MainActivity : Activity() {
                 data = Uri.parse("package:$packageName")
             }
             startActivity(request)
-        } catch (ignored: Throwable) {
+        } catch (_: Throwable) {
             try {
                 startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-            } catch (ignoredAgain: Throwable) {
+            } catch (_: Throwable) {
                 waitingBatterySettingsReturn = false
                 toast(getString(R.string.battery_request_unavailable))
             }
@@ -947,7 +940,7 @@ class MainActivity : Activity() {
             try {
                 startActivity(intent)
                 return true
-            } catch (ignored: Throwable) {
+            } catch (_: Throwable) {
             }
         }
         return false
@@ -962,10 +955,10 @@ class MainActivity : Activity() {
                 )
             )
             toast(hint)
-        } catch (ignored: Throwable) {
+        } catch (_: Throwable) {
             try {
                 startActivity(Intent(Settings.ACTION_SETTINGS))
-            } catch (ignoredAgain: Throwable) {
+            } catch (_: Throwable) {
             }
         }
     }
