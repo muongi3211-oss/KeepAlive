@@ -4,7 +4,6 @@ import android.app.job.JobInfo
 import android.app.job.JobScheduler
 import android.content.ComponentName
 import android.content.Context
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
@@ -29,7 +28,7 @@ object MilletWatchScheduler {
         }
 
         return try {
-            val scheduler = app.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler
+            val scheduler = jobScheduler(app)
             if (scheduler == null) {
                 Log.w(TAG, "SCHEDULE failed reason=no_JobScheduler")
                 return false
@@ -47,12 +46,12 @@ object MilletWatchScheduler {
                 .setTriggerContentMaxDelay(5_000L)
                 .build()
 
-            val result = scheduler.schedule(job)
-            val ok = result == JobScheduler.RESULT_SUCCESS
+            val ok = scheduler.schedule(job) == JobScheduler.RESULT_SUCCESS
             Log.i(
-                TAG, "SCHEDULE result=" + (if (ok) "SUCCESS" else "FAILURE")
-                        + " jobId=$JOB_ID"
-                        + " uri=$uri"
+                TAG,
+                "SCHEDULE result=" + (if (ok) "SUCCESS" else "FAILURE") +
+                    " jobId=$JOB_ID" +
+                    " uri=$uri"
             )
             ok
         } catch (t: Throwable) {
@@ -61,26 +60,27 @@ object MilletWatchScheduler {
         }
     }
 
-    fun isSupported(): Boolean {
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
-    }
+    fun isSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
 
     fun isScheduled(context: Context): Boolean {
         if (!isSupported()) return false
         return try {
-            val scheduler = context.applicationContext
-                .getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler
-            if (scheduler == null) return false
-            val job = scheduler.getPendingJob(JOB_ID)
-            job != null
+            jobScheduler(context.applicationContext)?.getPendingJob(JOB_ID) != null
         } catch (t: Throwable) {
             Log.w(TAG, "isScheduled failed error=" + errorOf(t))
             false
         }
     }
 
-    fun jobId(): Int {
-        return JOB_ID
+    fun jobId(): Int = JOB_ID
+
+    private fun jobScheduler(app: Context): JobScheduler? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            app.getSystemService(JobScheduler::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            app.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler
+        }
     }
 
     private fun errorOf(t: Throwable?): String {
