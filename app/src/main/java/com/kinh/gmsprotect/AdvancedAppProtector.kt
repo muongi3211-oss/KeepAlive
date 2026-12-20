@@ -3,6 +3,7 @@ package com.kinh.gmsprotect
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 
 /**
@@ -25,8 +26,6 @@ object AdvancedAppProtector {
                 Log.i(TAG, "SKIP missing app=" + e.pkg)
                 continue
             }
-            // Same action/payload as before, without FCM reconnect or
-            // GMS compatibility evidence changes. Broadcast is not an ack.
             try {
                 val request = Intent("com.xiaomi.mipush.RECEIVE_MESSAGE").apply {
                     setPackage("com.miui.securitycenter")
@@ -51,7 +50,7 @@ object AdvancedAppProtector {
     fun isInstalled(c: Context, pkg: String): Boolean {
         return try {
             val app = c.applicationContext
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 app.packageManager.getApplicationInfo(
                     pkg,
                     PackageManager.ApplicationInfoFlags.of(0L)
@@ -72,6 +71,6 @@ object AdvancedAppProtector {
     fun gameStatus(c: Context, pkg: String): String {
         if (pkg.indexOf('_') >= 0) return "unsupported"
         if (!isInstalled(c, pkg)) return "missing"
-        return "disabled_game_watch"
+        return "disabled"
     }
 }
