@@ -19,6 +19,14 @@ import java.util.Date
 import java.util.Locale
 
 class ActivityLogActivity : Activity() {
+    private data class LogEntry(
+        val code: String,
+        val kind: String,
+        val detail: String,
+        val count: Int,
+        val lastMs: Long
+    )
+
     private var entries: LinearLayout? = null
     private var filters: LinearLayout? = null
     private var scroll: ScrollView? = null
@@ -42,19 +50,14 @@ class ActivityLogActivity : Activity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             flags = flags or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         }
+        @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = flags
         buildScreen()
     }
 
     override fun onResume() {
         super.onResume()
-        GameWatchEvidence.noteUi(this, true)
         if (entries != null) refresh(true)
-    }
-
-    override fun onPause() {
-        GameWatchEvidence.noteUi(this, false)
-        super.onPause()
     }
 
     private fun buildScreen() {
@@ -71,11 +74,12 @@ class ActivityLogActivity : Activity() {
         }
         UiKit.applyBottomSystemInset(page)
 
-        scroll?.addView(page, FrameLayout.LayoutParams(-1, -2))
-        frame.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+        val currentScroll = scroll ?: return
+        currentScroll.addView(page, FrameLayout.LayoutParams(-1, -2))
+        frame.addView(currentScroll, FrameLayout.LayoutParams(-1, -1))
 
         SettingsMotion.collapsingBar(
-            this, frame, scroll!!,
+            this, frame, currentScroll,
             getString(R.string.gamewatch_logs)
         ) { finish() }
         setContentView(frame)
@@ -131,7 +135,8 @@ class ActivityLogActivity : Activity() {
     }
 
     private fun updateFilters() {
-        filters?.removeAllViews()
+        val currentFilters = filters ?: return
+        currentFilters.removeAllViews()
         val labels = intArrayOf(
             R.string.activity_log_all,
             R.string.activity_log_important,
@@ -159,30 +164,65 @@ class ActivityLogActivity : Activity() {
             val p = LinearLayout.LayoutParams(-2, dp(35)).apply {
                 rightMargin = dp(8)
             }
-            filters?.addView(chip, p)
+            currentFilters.addView(chip, p)
         }
     }
 
-    private fun visible(e: GameWatchJournal.Event): Boolean {
-        if (selectedFilter == 0) return true
-        if (selectedFilter == 2) return "error" == e.kind || "warning" == e.kind
-        return "info" != e.kind
+    private fun visible(entry: LogEntry): Boolean {
+        return when (selectedFilter) {
+            0 -> true
+            2 -> entry.kind == "error" || entry.kind == "warning"
+            else -> entry.kind != "info"
+        }
+    }
+
+    private fun loadEntries(): List<LogEntry> {
+        val list = mutableListOf<LogEntry>()
+        val now = System.currentTimeMillis()
+        val milletPresent = MilletNoRestrict.containsGms(this)
+        val playPresent = MilletNoRestrict.containsPlayStore(this)
+        val selfPresent = MilletNoRestrict.containsSelf(this)
+
+        list.add(
+            LogEntry(
+                code = if (milletPresent && playPresent && selfPresent) "millet_repaired" else "millet_error",
+                kind = if (milletPresent && playPresent && selfPresent) "success" else "error",
+                detail = "gms=$milletPresent, play=$playPresent, self=$selfPresent",
+                count = 1,
+                lastMs = now
+            )
+        )
+
+        if (MilletWatchScheduler.isSupported()) {
+            val scheduled = MilletWatchScheduler.isScheduled(this)
+            list.add(
+                LogEntry(
+                    code = if (scheduled) "watch_registered" else "watch_error",
+                    kind = if (scheduled) "info" else "warning",
+                    detail = "jobId=${MilletWatchScheduler.jobId()} scheduled=$scheduled",
+                    count = 1,
+                    lastMs = now
+                )
+            )
+        }
+        return list
     }
 
     private fun refresh(preserveScroll: Boolean) {
         val currentEntries = entries ?: return
-        val offset = if (preserveScroll && scroll != null) scroll!!.scrollY else 0
+        val currentScroll = scroll
+        val offset = if (preserveScroll && currentScroll != null) currentScroll.scrollY else 0
         currentEntries.removeAllViews()
 
-        val data = GameWatchJournal.entries(this)
+        val data = loadEntries()
         val dayFmt = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
         val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
         var lastDay: String? = null
         var shown = 0
 
-        for (e in data) {
-            if (!visible(e)) continue
-            val day = dayFmt.format(Date(e.lastMs))
+        for (entry in data) {
+            if (!visible(entry)) continue
+            val day = dayFmt.format(Date(entry.lastMs))
             if (day != lastDay) {
                 lastDay = day
                 currentEntries.addView(
@@ -190,7 +230,7 @@ class ActivityLogActivity : Activity() {
                     LinearLayout.LayoutParams(-1, -2)
                 )
             }
-            appendEvent(e, timeFmt.format(Date(e.lastMs)))
+            appendEvent(entry, timeFmt.format(Date(entry.lastMs)))
             shown++
         }
 
@@ -201,18 +241,18 @@ class ActivityLogActivity : Activity() {
             currentEntries.addView(empty, LinearLayout.LayoutParams(-1, -2))
         }
 
-        scroll?.post { scroll?.scrollTo(0, offset) }
+        currentScroll?.post { currentScroll.scrollTo(0, offset) }
     }
 
-    private fun appendEvent(e: GameWatchJournal.Event, time: String) {
-        val color = when (e.kind) {
+    private fun appendEvent(entry: LogEntry, time: String) {
+        val color = when (entry.kind) {
             "success" -> UiKit.SUCCESS
             "error", "warning" -> UiKit.ERROR
             "info" -> UiKit.PRIMARY
             else -> UiKit.MUTED
         }
 
-        val symbol = when (e.kind) {
+        val symbol = when (entry.kind) {
             "success" -> "✓"
             "error", "warning" -> "!"
             "change" -> "↻"
@@ -250,7 +290,7 @@ class ActivityLogActivity : Activity() {
         }
 
         val title = TextView(this).apply {
-            text = titleFor(e.code)
+            text = titleFor(entry.code)
             textSize = 15.5f
             setTextColor(UiKit.TEXT)
             setTypeface(null, Typeface.BOLD)
@@ -269,16 +309,16 @@ class ActivityLogActivity : Activity() {
         content.addView(headline)
 
         val sub = TextView(this).apply {
-            text = subtitleFor(e)
+            text = subtitleFor(entry)
             textSize = 13f
             setTextColor(UiKit.MUTED)
             setPadding(0, dp(4), 0, 0)
         }
         content.addView(sub)
 
-        if (e.count > 1) {
+        if (entry.count > 1) {
             val repeated = TextView(this).apply {
-                text = getString(R.string.activity_log_repeated, e.count)
+                text = getString(R.string.activity_log_repeated, entry.count)
                 textSize = 12f
                 setTextColor(UiKit.MUTED)
                 setPadding(0, dp(3), 0, 0)
@@ -289,7 +329,7 @@ class ActivityLogActivity : Activity() {
         val technical = TextView(this).apply {
             text = getString(
                 R.string.activity_log_technical_item,
-                e.code, e.kind, e.detail, e.count
+                entry.code, entry.kind, entry.detail, entry.count
             )
             textSize = 12f
             setTextColor(UiKit.MUTED)
@@ -312,21 +352,19 @@ class ActivityLogActivity : Activity() {
         entries?.addView(divider, d)
     }
 
-    private fun subtitleFor(e: GameWatchJournal.Event): String {
-        if (e.code.startsWith("app_added") || e.code.startsWith("app_enabled")
-            || e.code.startsWith("app_disabled") || e.code.startsWith("app_removed")
+    private fun subtitleFor(entry: LogEntry): String {
+        if (entry.code.startsWith("app_added") ||
+            entry.code.startsWith("app_enabled") ||
+            entry.code.startsWith("app_disabled") ||
+            entry.code.startsWith("app_removed")
         ) {
-            return e.detail
+            return entry.detail
         }
-        return when (e.code) {
+        return when (entry.code) {
             "millet_repaired" -> getString(R.string.activity_log_desc_millet_repaired)
             "millet_error" -> getString(R.string.activity_log_desc_millet_error)
             "mipush_requested" -> getString(R.string.activity_log_desc_mipush_requested)
             "mipush_error" -> getString(R.string.activity_log_desc_mipush_error)
-            "game_repaired" -> getString(R.string.activity_log_desc_game_repaired)
-            "game_changed" -> getString(R.string.activity_log_desc_game_changed)
-            "game_deferred" -> getString(R.string.activity_log_desc_game_deferred)
-            "game_error" -> getString(R.string.activity_log_desc_game_error)
             "watch_registered" -> getString(R.string.activity_log_desc_watch_registered)
             "watch_verified" -> getString(R.string.activity_log_desc_watch_verified)
             "watch_error" -> getString(R.string.activity_log_desc_watch_error)
@@ -341,10 +379,6 @@ class ActivityLogActivity : Activity() {
             "millet_error" -> getString(R.string.activity_log_title_millet_error)
             "mipush_requested" -> getString(R.string.activity_log_title_mipush_requested)
             "mipush_error" -> getString(R.string.activity_log_title_mipush_error)
-            "game_repaired" -> getString(R.string.activity_log_title_game_repaired)
-            "game_changed" -> getString(R.string.activity_log_title_game_changed)
-            "game_deferred" -> getString(R.string.activity_log_title_game_deferred)
-            "game_error" -> getString(R.string.activity_log_title_game_error)
             "watch_registered" -> getString(R.string.activity_log_title_watch_registered)
             "watch_verified" -> getString(R.string.activity_log_title_watch_verified)
             "watch_error" -> getString(R.string.activity_log_title_watch_error)
@@ -359,11 +393,14 @@ class ActivityLogActivity : Activity() {
 
     private fun copyTechnical() {
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        clipboard.setPrimaryClip(
-            ClipData.newPlainText(
-                getString(R.string.gamewatch_logs),
-                GameWatchJournal.technicalHistory(this)
+        val summary = loadEntries().joinToString("\n") { entry ->
+            getString(
+                R.string.activity_log_technical_item,
+                entry.code, entry.kind, entry.detail, entry.count
             )
+        }
+        clipboard.setPrimaryClip(
+            ClipData.newPlainText(getString(R.string.gamewatch_logs), summary)
         )
         Toast.makeText(this, R.string.activity_log_copied, Toast.LENGTH_SHORT).show()
     }
