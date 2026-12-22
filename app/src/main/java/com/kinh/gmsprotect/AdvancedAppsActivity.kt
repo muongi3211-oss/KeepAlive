@@ -33,6 +33,7 @@ import java.util.Collections
 import java.util.HashSet
 import java.util.LinkedHashMap
 import java.util.Locale
+import java.util.MissingFormatArgumentException
 
 class AppChoice(val pkg: String, val label: String, val system: Boolean)
 class PickerHolder(val icon: ImageView, val name: TextView, val pkg: TextView)
@@ -64,6 +65,31 @@ class AdvancedAppsActivity : Activity() {
     }
     private fun toast(res: Int) { Toast.makeText(this, res, Toast.LENGTH_SHORT).show() }
 
+    private fun safeGetString(resId: Int, vararg args: Any): String {
+        if (args.isEmpty()) {
+            return try {
+                getString(resId)
+            } catch (_: Throwable) {
+                ""
+            }
+        }
+        return try {
+            getString(resId, *args)
+        } catch (ex: MissingFormatArgumentException) {
+            android.util.Log.w("AdvancedApps", "Format mismatch for resId=$resId", ex)
+            val raw = try {
+                resources.getString(resId)
+            } catch (_: Throwable) {
+                ""
+            }
+            val joined = args.joinToString(" / ") { it.toString() }
+            if (raw.isEmpty()) joined else "$raw ($joined)"
+        } catch (ex: Throwable) {
+            android.util.Log.w("AdvancedApps", "getString failed for resId=$resId", ex)
+            args.joinToString(" / ") { it.toString() }
+        }
+    }
+
     private fun getAppInfo(pkg: String): ApplicationInfo {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             packageManager.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0L))
@@ -80,15 +106,15 @@ class AdvancedAppsActivity : Activity() {
         } else {
             UiKit.PRIMARY_DARK
         }
+        window.navigationBarColor = UiKit.SURFACE
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-        }
-        window.navigationBarColor = UiKit.SURFACE
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            var flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                flags = flags or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            }
             @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility =
-                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            window.decorView.systemUiVisibility = flags
         }
         lastWritePermission = MilletNoRestrict.canWrite(this)
         if (state != null) {
@@ -293,12 +319,12 @@ class AdvancedAppsActivity : Activity() {
             help, R.drawable.sg_ic_status_info,
             R.string.adv_help_watcher_title, R.string.adv_help_watcher_desc
         )
+        val jobStateText = getString(
+            if (MilletWatchScheduler.isScheduled(this)) R.string.adv_job_yes else R.string.adv_job_no
+        )
         val jobInfo = UiKit.muted(
             this,
-            getString(
-                R.string.adv_jobs_status,
-                getString(if (MilletWatchScheduler.isScheduled(this)) R.string.adv_job_yes else R.string.adv_job_no)
-            ),
+            safeGetString(R.string.adv_jobs_status, jobStateText),
             12f
         ).apply {
             setPadding(dp(18), dp(12), dp(18), dp(18))
@@ -335,7 +361,7 @@ class AdvancedAppsActivity : Activity() {
             setTextColor(UiKit.TEXT)
         }
         text.addView(title, full())
-        val description = UiKit.muted(this, getString(descriptionRes), 12.5f).apply {
+        val description = UiKit.muted(this, safeGetString(descriptionRes), 12.5f).apply {
             setPadding(0, dp(3), 0, 0)
         }
         text.addView(description, full())
@@ -474,10 +500,10 @@ class AdvancedAppsActivity : Activity() {
             summary = getString(R.string.settings_app_disabled)
             statusColor = UiKit.MUTED
         } else if (attention > 0) {
-            summary = getString(R.string.settings_app_attention, passed, attention)
+            summary = safeGetString(R.string.settings_app_attention, passed, attention)
             statusColor = UiKit.ERROR
         } else if (unverified > 0) {
-            summary = getString(R.string.settings_app_unknown, passed, unverified)
+            summary = safeGetString(R.string.settings_app_unknown, passed, unverified)
             statusColor = UiKit.MUTED
         } else {
             summary = getString(R.string.settings_app_all_ready)
@@ -493,7 +519,7 @@ class AdvancedAppsActivity : Activity() {
             isFocusable = true
             background = SettingsMotion.ripple(this@AdvancedAppsActivity)
             setOnClickListener { showDetail(entry.pkg) }
-            contentDescription = getString(R.string.adv_open_app_details, appLabel(entry.pkg)) + ", " + summary
+            contentDescription = safeGetString(R.string.adv_open_app_details, appLabel(entry.pkg)) + ", " + summary
         }
 
         val icon = appIcon(entry.pkg)
@@ -595,7 +621,7 @@ class AdvancedAppsActivity : Activity() {
 
         val main = Switch(this).apply {
             isChecked = entry.enabled
-            contentDescription = getString(R.string.adv_enable_app, appLabel(entry.pkg))
+            contentDescription = safeGetString(R.string.adv_enable_app, appLabel(entry.pkg))
             setOnCheckedChangeListener { _, checked ->
                 saveChanged(AdvancedAppStore.Entry(entry.pkg, checked))
             }
@@ -665,7 +691,7 @@ class AdvancedAppsActivity : Activity() {
     }
 
     private fun addDetailNote(page: LinearLayout, stringRes: Int) {
-        val note = UiKit.muted(this, getString(stringRes), 12f).apply {
+        val note = UiKit.muted(this, safeGetString(stringRes), 12f).apply {
             setPadding(dp(70), dp(7), dp(20), dp(10))
             setLineSpacing(dp(2).toFloat(), 1.05f)
         }
@@ -697,11 +723,7 @@ class AdvancedAppsActivity : Activity() {
         return when (raw) {
             is Int -> {
                 if (raw == 0) ""
-                else try {
-                    getString(raw)
-                } catch (_: Throwable) {
-                    ""
-                }
+                else safeGetString(raw)
             }
             is CharSequence -> raw.toString()
             else -> raw?.toString() ?: ""
@@ -1034,7 +1056,7 @@ class AdvancedAppsActivity : Activity() {
             if (scan.limitedLauncherFallback)
                 getString(R.string.adv_installed_apps_limited_list)
             else
-                getString(R.string.adv_picker_note, all.size),
+                safeGetString(R.string.adv_picker_note, all.size),
             12.5f
         )
         box.addView(note, spaceBottom(5))
