@@ -9,7 +9,7 @@
     <string name="battery_body">GMS Protect tự động thêm chính nó, Google Play services và Play Store vào danh sách MILLET. Nhấn Mở cài đặt pin để yêu cầu ngoại trừ tối ưu pin trên Android. Xiaomi PowerKeeper có thể có cài đặt Không giới hạn riêng.</string>
     <string name="battery_button">Mở cài đặt pin</string>
     <string name="battery_review">Xem lại thiết lập pin</string>
-    <string name="battery_continue">Tôi đã cấu hình • Tiết tục</string>
+    <string name="battery_continue">Tôi đã cấu hình • Tiếp tục</string>
 
     <string name="retry">Bảo vệ lại</string>
     <string name="setup">Thiết lập</string>
@@ -66,7 +66,7 @@
     <string name="compat_result_reverify">HỆ THỐNG ĐÃ CẬP NHẬT • ĐANG XÁC MINH LẠI</string>
     <string name="compat_result_partial">TƯƠNG THÍCH MỘT PHẦN / THIẾT LẬP CHƯA HOÀN TẤT</string>
     <string name="compat_result_unsupported">KHÔNG TƯƠNG THÍCH</string>
-    <string name="compat_passive_note">Các kiểm tra mạnh mẽ nhất diễn ra ở chế độ thụ động. \"Đánh thức hệ thống\" chỉ được xác minh sau khi JobScheduler thực sự khởi chạy GMS Protect do cài đặt MILLET trên HyperOS thay đổi. \"Tự động sửa lỗi GMS\" chỉ được xác minh sau khi GMS thực sự bị mất và ứng dụng khôi phục thành công.</string>
+    <string name="compat_passive_note">Các kiểm tra mạnh mẽ nhất diễn ra ở chế độ thụ động. “Đánh thức hệ thống” chỉ được xác minh sau khi JobScheduler thực sự khởi chạy GMS Protect do cài đặt MILLET trên HyperOS thay đổi. “Tự động sửa lỗi GMS” chỉ được xác minh sau khi GMS thực sự bị mất và ứng dụng khôi phục thành công.</string>
     <string name="compat_run_check">Chạy kiểm tra trạng thái hiện tại</string>
     <string name="compat_check_done">Đã kiểm tra trạng thái hiện tại. Xác minh tự sửa lỗi thụ động sẽ tự động cập nhật khi sự kiện xảy ra.</string>
     <string name="compat_back">Quay lại</string>
@@ -152,7 +152,7 @@
     <string name="adv_no_settings">Không thể mở cài đặt.</string>
     <string name="adv_auto_allowed">Đã cho phép Tự khởi động (Xiaomi AppOp)</string>
     <string name="adv_doze_exempt">Được ngoại trừ khỏi chế độ Doze của Android</string>
-    <string name="adv_game_unsupported">ID gói này chứa dấu \"_\"; định dạng danh sách của Xiaomi không thể biểu diễn an toàn.</string>
+    <string name="adv_game_unsupported">ID gói này chứa dấu “_”; định dạng danh sách của Xiaomi không thể biểu diễn an toàn.</string>
     <string name="adv_xiaomi_battery">Chế độ nền pin Xiaomi</string>
     <string name="adv_xiaomi_battery_unverified">Không thể đọc bằng API công khai • vui lòng thủ công chọn Không giới hạn</string>
     <string name="adv_jobs_status">Tác vụ: Trò chơi %1$s • MILLET %2$s (đã đăng ký ≠ đảm bảo thực thi)</string>
@@ -164,7 +164,7 @@
     <string name="adv_no_available_apps">Không còn ứng dụng nào để thêm.</string>
     <string name="adv_system_app">Hệ thống</string>
 
-    <string name="adv_pin_read_note">Chống đóng băng (MILLET) khác với cài đặt pin \"Không giới hạn\" của Xiaomi. Vui lòng kiểm tra cài đặt pin thủ công.</string>
+    <string name="adv_pin_read_note">Chống đóng băng (MILLET) khác với cài đặt pin “Không giới hạn” của Xiaomi. Vui lòng kiểm tra cài đặt pin thủ công.</string>
     <string name="adv_mipush_legend">✓ MiPush = đã gửi yêu cầu thành công; Xiaomi không xác nhận đã tiếp nhận.</string>
     <string name="adv_millet">Chống đóng băng</string>
     <string name="adv_millet_present">Có trong MILLET</string>
@@ -272,10 +272,10 @@
     <string name="adv_help_mipush_title">Đã gửi MiPush được tính là hoàn thành</string>
     <string name="adv_help_mipush_desc">Chỉ việc gửi broadcast được xác nhận; Xiaomi không cung cấp thông báo xác nhận tiếp nhận.</string>
     <string name="adv_help_battery_title">Pin Xiaomi mang tính tham khảo</string>
-    <string name="adv_help_battery_desc">Kiểm tra thủ công mục \"Không giới hạn\" trong Cài đặt. Đây không phải là một trong năm bước.</string>
+    <string name="adv_help_battery_desc">Kiểm tra thủ công mục “Không giới hạn” trong Cài đặt. Đây không phải là một trong năm bước.</string>
     <string name="adv_help_watcher_title">Bảo vệ theo sự kiện</string>
     <string name="adv_help_watcher_desc">Kiểm tra khi khởi động, thay đổi cài đặt và các sự kiện JobScheduler; không dùng bộ hẹn giờ định kỳ chạy ngầm.</string>
-    <string name="settings105_mipush_note">MiPush: \"Đã gửi\" có nghĩa là yêu cầu đã được điều phối; Xiaomi không cung cấp phản hồi xác nhận ở đây.</string>
+    <string name="settings105_mipush_note">MiPush: “Đã gửi” có nghĩa là yêu cầu đã được điều phối; Xiaomi không cung cấp phản hồi xác nhận ở đây.</string>
     <string name="settings105_mipush_not_sent">Chưa gửi</string>
 
     <!-- First-run onboarding overview (v1.0.5 UI polish) -->
